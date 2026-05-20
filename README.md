@@ -18,13 +18,27 @@ This project's own CHANGELOG records review rounds where exactly that loop — C
 
 ## Quick start
 
+**Step 1 — install Antigravity CLI** (this is a prerequisite; the plugin does not install agy for you):
+
+```
+# macOS / Linux
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+
+# Windows PowerShell
+irm https://antigravity.google/cli/install.ps1 | iex
+```
+
+Then run `agy install` once and sign in via your browser (agy stores credentials in the OS keyring).
+
+**Step 2 — install the plugin in Claude Code:**
+
 ```
 /plugin marketplace add https://github.com/taibaran/gemini-plugin-cc
 /plugin install gemini@gemini-plugin-cc
 /gemini:setup
 ```
 
-`/gemini:setup` checks for the `agy` binary and verifies authentication. If `agy` is missing, install it from `https://antigravity.google/cli/` (the official curl/PowerShell one-liner). After it reports `✅ ready`, you can use any of the commands below.
+`/gemini:setup` verifies that `agy` is on `PATH`, runs a tiny auth probe, and reports `✅ ready` when both checks pass. If it reports `not installed`, return to Step 1.
 
 > **Note on the install URL.** Use the full HTTPS URL above, not the shorter `<user>/<repo>` form. The shorter form defaults to SSH (`git@github.com:...`) and fails with `Host key verification failed` unless you've already added `github.com` to `~/.ssh/known_hosts`.
 

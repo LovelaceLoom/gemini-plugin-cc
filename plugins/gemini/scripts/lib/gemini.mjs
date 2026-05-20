@@ -10,7 +10,16 @@
 import { spawnSync } from "node:child_process";
 import { readConfig } from "./state.mjs";
 
-export const AUTH_PROBE_TIMEOUT_MS = 30_000;
+// Two-tier timeout for the auth probe. The inner cap (--print-timeout 25s)
+// lets agy self-terminate gracefully if the upstream call hangs. The
+// outer cap (Node's spawnSync timeout, 35s) only fires if agy fails to
+// honor its own print-timeout — at which point Node SIGTERMs the child.
+// A 10s buffer between them avoids the failure mode where both fire
+// simultaneously and the SIGTERM races agy's own cleanup. The probe
+// is the only synchronous spawn left in the plugin; primary job paths
+// use async spawn + terminateProcessTree (SIGTERM → SIGKILL escalation).
+export const AUTH_PROBE_TIMEOUT_MS = 35_000;
+const AUTH_PROBE_PRINT_TIMEOUT = "25s";
 
 // The binary we spawn. agy 1.0+ is the canonical target. Exported for
 // callers (companion.mjs, stop-review-gate-hook.mjs) so they need not
@@ -173,15 +182,15 @@ export function detectAuthSource() {
 
 // Probe whether the CLI is authenticated by issuing a tiny non-interactive
 // prompt. agy returns plain stdout (no JSON wrapper), so we look for the
-// expected sentinel directly. AUTH_PROBE_TIMEOUT_MS bounds Node's wait;
-// --print-timeout caps agy's own wait so a stuck network call gets cut off
-// from the CLI side too, instead of relying solely on Node's SIGTERM.
+// expected sentinel directly. --print-timeout caps agy's own wait (inner
+// tier); Node's spawnSync `timeout` (outer tier, 10s longer) only fires
+// if agy fails to honor its own print-timeout.
 export function authProbe(_model) {
   const r = spawnSync(
     CLI_BINARY,
     [
       "-p", "Reply with exactly the word: OK",
-      "--print-timeout", "30s"
+      "--print-timeout", AUTH_PROBE_PRINT_TIMEOUT
     ],
     { encoding: "utf8", timeout: AUTH_PROBE_TIMEOUT_MS, env: cleanGeminiEnv() }
   );
@@ -215,9 +224,26 @@ export function probeWithFallback() {
 // with existing callers but currently produce no flags. The review
 // prompt itself instructs the model to emit JSON when `jsonOutput` is
 // set; companion.mjs's response parser handles fence stripping.
+//
+// If the caller passes an explicit `model`, surface a one-time stderr
+// warning rather than silently dropping it — silent acceptance of a
+// flag the user typed is worse UX than telling them their override has
+// no effect under agy. The warning is suppressed if `model` matches
+// DEFAULT_MODEL (the legacy auto-pinned value, not a user override).
+let _modelWarningEmitted = false;
 export function geminiBaseArgs({ readOnly = true, model, jsonOutput = false } = {}) {
-  void model; void jsonOutput;
+  void jsonOutput;
+  if (model && model !== DEFAULT_MODEL && !_modelWarningEmitted) {
+    _modelWarningEmitted = true;
+    process.stderr.write(
+      `[gemini-plugin] --model ${model} accepted but ignored: agy 1.0 binds its model internally and does not expose --model. The override is preserved on the public API for back-compat only.\n`
+    );
+  }
   const args = [];
   if (!readOnly) args.push("--dangerously-skip-permissions");
   return args;
 }
+
+// Test-only hook so unit tests can re-exercise the one-shot warning
+// without forking a child process. Resets the module-scoped flag.
+export function _resetModelWarningForTest() { _modelWarningEmitted = false; }

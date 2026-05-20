@@ -73,6 +73,49 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-2 hardening (same v0.6.0, addressing aggregate-review findings)
+
+A fresh `/grok:aggregate-review` against the initial v0.6.0 commit
+(`5156b17`) returned 3/3 reviewer NEEDS_ATTENTION / BLOCK verdicts. The
+following are the substantive fixes applied before shipping (cosmetic
+issues like the README install ordering also rolled into this commit):
+
+- **JSON unwrap robustness.** The initial v0.6.0 fence stripper anchored
+  to `^...$`, so any prose surrounding the model's JSON block (e.g.
+  "Sure! Here is the JSON:\n```json\n{...}\n```\nLet me know.") would
+  fail JSON.parse and fall through to "emit raw stdout". The new path
+  factors out `extractFirstJsonObject` into `lib/verdict.mjs` (alongside
+  the existing `findBalancedJsonEnd`), reuses the same robust extractor
+  for both stop-gate and `/gemini:review --json`, and **exits 1 with a
+  structured stderr warning** when no balanced JSON object is found —
+  no more silently emitting garbage to pipelines like `| jq`.
+- **Staggered auth-probe timeouts.** `--print-timeout` is now `25s`
+  while Node's `spawnSync` timeout is raised to `35s`. The 10s buffer
+  lets agy self-terminate gracefully before Node's SIGTERM races its
+  own cleanup. The probe is the only synchronous spawn remaining in
+  the plugin; primary job paths still use `terminateProcessTree`
+  (SIGTERM → SIGKILL escalation) as in v0.5.x.
+- **--model warning (no longer silent).** `geminiBaseArgs` now emits a
+  one-time stderr message when the caller passes `--model` so users
+  who set an override don't silently get the bundled agy model. The
+  flag is still preserved on the public API for back-compat; the
+  warning only fires when the value differs from `DEFAULT_MODEL`.
+- **classifyAuthBlob test coverage.** The v0.6.0 commit extended the
+  regex to cover agy auth messages ("not signed in", "sign-in required",
+  "please run `agy install`", "authentication required") but had no
+  tests asserting they actually match. 5 new assertions added.
+- **`extractFirstJsonObject` test coverage.** 7 new tests pin the
+  contract against the failure modes the aggregate-review specifically
+  flagged: fenced object with leading prose + trailing commentary,
+  object with prose and no fence, nested object with braces inside
+  string values (string-aware balance check), unbalanced braces,
+  multiple objects (deliberately picks the first).
+- **README front-loads agy install.** Quick start now lists the curl/
+  PowerShell install commands BEFORE the `/plugin marketplace add`
+  step, so users hitting the README cold don't run `/gemini:setup`
+  expecting it to bootstrap `agy` (it can't — agy ships as a
+  curl-piped installer, not an npm package).
+
 ### Known follow-ups
 
 - `--add-dir` is supported by agy but not yet exposed by any slash command.
@@ -81,7 +124,16 @@ rely on them.
   to spare).
 - The `effectiveModel()` / `MODEL_FALLBACK_CHAIN` / `setActiveModel`
   surface is now informational only. Future releases may drop it once
-  downstream readers migrate.
+  downstream readers migrate. The new `--model` warning is the
+  transitional step.
+- Workspace-trust contract change. Pre-v0.6 the plugin passed
+  `--skip-trust` on every gemini-cli spawn. agy has no equivalent
+  non-interactive override; trust is governed by `trustedWorkspaces`
+  in `~/.gemini/antigravity-cli/settings.json`. Empirically, agy in
+  `-p` mode does not enforce a trust prompt, so this is not a blocker
+  for the plugin paths — but a user running `!agy` interactively in
+  an unfamiliar cwd may see one. Document in the setup output if real
+  users report friction.
 
 ## 0.5.14 — Two findings from `/grok:aggregate-review` against the v0.5.13 fix
 

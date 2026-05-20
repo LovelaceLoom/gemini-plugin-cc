@@ -89,6 +89,17 @@ test("classifyAuthBlob: detects no-auth", () => {
   assert.equal(classifyAuthBlob("error: GEMINI_API_KEY not found"), "no auth method configured");
 });
 
+test("classifyAuthBlob: detects agy-specific auth messages (v0.6.0)", () => {
+  // New patterns added when migrating to agy. Cover the strings the agy
+  // binary is documented to emit when no sign-in session is active or
+  // the user hasn't completed `agy install`.
+  assert.equal(classifyAuthBlob("Error: not signed in. Run agy install."), "no auth method configured");
+  assert.equal(classifyAuthBlob("authentication required to continue"), "no auth method configured");
+  assert.equal(classifyAuthBlob("sign-in required"), "no auth method configured");
+  assert.equal(classifyAuthBlob("sign in required"), "no auth method configured");
+  assert.equal(classifyAuthBlob("please run `agy install` first"), "no auth method configured");
+});
+
 test("classifyAuthBlob: detects quota exhausted", () => {
   assert.equal(classifyAuthBlob("RESOURCE_EXHAUSTED: quota exceeded"), "quota exhausted");
 });
@@ -195,4 +206,26 @@ test("geminiBaseArgs: model/jsonOutput parameters are accepted but emit no flags
   // in buildReviewPrompt handles the jsonOutput case instead.
   const args = geminiBaseArgs({ readOnly: true, model: "gemini-3.1-pro-preview", jsonOutput: true });
   assert.deepEqual(args, []);
+});
+
+test("geminiBaseArgs: emits a one-time stderr warning when --model is passed (v0.6.0)", async () => {
+  // Silent acceptance of a flag the user typed is worse UX than telling
+  // them the override has no effect. We assert: (a) warning fires on
+  // first call, (b) warning suppressed on subsequent calls (one-shot),
+  // (c) no warning when model is undefined OR equals DEFAULT_MODEL.
+  const { _resetModelWarningForTest } = await import("../plugins/gemini/scripts/lib/gemini.mjs");
+  _resetModelWarningForTest();
+  const orig = process.stderr.write.bind(process.stderr);
+  let captured = "";
+  process.stderr.write = (chunk) => { captured += String(chunk); return true; };
+  try {
+    geminiBaseArgs({ readOnly: true, model: "user-override-id" });
+    geminiBaseArgs({ readOnly: true, model: "user-override-id" });   // should NOT re-warn
+    geminiBaseArgs({ readOnly: true });                                // no model → no warning
+    geminiBaseArgs({ readOnly: true, model: DEFAULT_MODEL });          // legacy default → no warning
+  } finally {
+    process.stderr.write = orig;
+  }
+  const occurrences = (captured.match(/--model user-override-id accepted but ignored/g) || []).length;
+  assert.equal(occurrences, 1, `expected exactly one warning, got ${occurrences}. Captured: ${captured}`);
 });
