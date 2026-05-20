@@ -278,25 +278,30 @@ async function cmdAsk({ flags, positional }) {
     let closeHandled = false;   // tracks whether the `close` event handler has run; see timer guard below
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
-        // v0.6.1 round-2 Codex high: don't early-return on
-        // `proc.exitCode !== null`. The leader's exitCode is set on
-        // Node's `exit` event, which fires BEFORE `close` — and `close`
-        // is delayed until all stdio streams close. If agy printed the
-        // sentinel + exited 0 but a tool descendant kept stdout open,
-        // the timer would see exitCode set and skip the kill, leaving
-        // the descendant alive past the user's deadline with allowlisted
-        // env. Now we only skip if `close` has already handled cleanup;
-        // otherwise we kill the group regardless of leader state (the
-        // group kill is harmless on an empty group — ESRCH is caught).
+        // v0.6.1 round-5 Codex P2: only mark `timedOut` when the leader
+        // is actually still running. If the leader has already emitted
+        // `exit` (real exitCode/signalCode set) but `close` is still
+        // pending because stdio is draining, the leader produced its
+        // real exit — overwriting that with timed-out + EXIT_TIMEOUT
+        // would mis-report a successful or cancelled job. Round-2 fix
+        // (closeHandled) addressed the descendant-leak; round-5 keeps
+        // that kill behavior but stops overwriting the run's status.
         if (closeHandled) return;
-        timedOut = true;
-        // Emit the timeout message SYNCHRONOUSLY here, not in the close
-        // handler. The close handler may take up to graceMs because it
-        // awaits killPromise — leaving the user staring at a blank terminal
-        // before any feedback. The old spawnSync({timeout}) path returned
-        // ETIMEDOUT immediately; matching that UX requires the user-facing
-        // message to fire now.
-        process.stderr.write(`\n[gemini-plugin] ask timed out after ${timeoutMs}ms. Re-run with --timeout 0 to disable, or pick a longer duration like --timeout 15m.\n`);
+        const leaderStillRunning = proc.exitCode === null && proc.signalCode === null;
+        if (leaderStillRunning) {
+          timedOut = true;
+          // Emit the timeout message SYNCHRONOUSLY here, not in the close
+          // handler. The close handler may take up to graceMs because it
+          // awaits killPromise — leaving the user staring at a blank
+          // terminal before any feedback. The old spawnSync({timeout})
+          // path returned ETIMEDOUT immediately; matching that UX
+          // requires the user-facing message to fire now.
+          process.stderr.write(`\n[gemini-plugin] ask timed out after ${timeoutMs}ms. Re-run with --timeout 0 to disable, or pick a longer duration like --timeout 15m.\n`);
+        }
+        // Always kill the group — even when the leader has already
+        // exited, tool descendants in the same process group may still
+        // be alive (the v0.5 cluster of "SIGTERM-ignoring child"
+        // findings).
         killPromise = terminateProcessTree(proc.pid).catch(() => {});
       }, timeoutMs);
     }
@@ -419,21 +424,25 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
     let killPromise = null;
     if (timeoutMs > 0) {
       timeoutTimer = setTimeout(() => {
-        // v0.6.1 round-2 Codex high: only skip the kill when the close
-        // handler has actually run (and therefore handled cleanup). The
-        // old `proc.exitCode !== null` guard misfired when agy printed
-        // the sentinel + exited 0 but a tool descendant kept stdio
-        // open — exitCode was set on `exit` but `close` never fired,
-        // so the timer skipped and descendants leaked. Now we gate on
-        // closeHandled, which is set only inside the close handler.
+        // v0.6.1 round-5 Codex P2: only mark the job timed-out when the
+        // leader is still running. If it has already exited (real
+        // exitCode/signalCode set) but `close` is delayed by stdio
+        // drain, the leader produced its real exit code (could be 0
+        // for "completed" or non-zero for "failed" or could be a
+        // status set by /gemini:cancel). Overwriting that with
+        // timed-out + EXIT_TIMEOUT mis-reports the run. Still kill
+        // the group to clean up any surviving tool descendants.
         if (closeHandled) return;
-        timedOut = true;
-        // Mirror killJob's pattern: write status BEFORE termination so the
-        // close handler sees `timed-out` and does not race-overwrite it
-        // with `failed` when SIGTERM'd Gemini exits non-zero.
-        meta.status = "timed-out";
-        meta.ended_at = new Date().toISOString();
-        try { writeJobMeta(meta.id, meta); } catch {}
+        const leaderStillRunning = proc.exitCode === null && proc.signalCode === null;
+        if (leaderStillRunning) {
+          timedOut = true;
+          // Mirror killJob's pattern: write status BEFORE termination so the
+          // close handler sees `timed-out` and does not race-overwrite it
+          // with `failed` when SIGTERM'd agy exits non-zero.
+          meta.status = "timed-out";
+          meta.ended_at = new Date().toISOString();
+          try { writeJobMeta(meta.id, meta); } catch {}
+        }
         killPromise = terminateProcessTree(proc.pid).catch(() => {});
       }, timeoutMs);
     }
@@ -946,6 +955,19 @@ async function cmdCancel({ positional }) {
 }
 
 // ---------- main ----------
+
+// Pipe-disconnect safety. The round-3/4 fix moved several `process.exit`
+// calls into `process.stdout.write(payload, () => process.exit(code))`
+// drain callbacks. If the consumer disconnects (`| head -n 5`, `| jq`
+// exiting early, `> file` on a full disk), Node delivers EPIPE on the
+// stdout stream — without this handler the callback never fires and
+// the companion would hang past the user's expected exit. Listening
+// once + exiting cleanly preserves the "callback drives the exit"
+// pattern: a clean drain calls process.exit() from the callback; a
+// broken pipe still exits via this handler. v0.6.1 round-5 Grok M1.
+process.stdout.once("error", err => {
+  if (err && err.code === "EPIPE") process.exit(0);
+});
 
 async function main() {
   const [, , sub, ...rest] = process.argv;
