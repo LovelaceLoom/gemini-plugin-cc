@@ -699,19 +699,29 @@ async function cmdReview({ flags, positional }, { adversarial }) {
         process.stdout.write(json, () => process.exit(1));
         return;
       }
-      process.stdout.write(json);
+      // Valid schema. v0.6.1 round-3 (Codex high + Grok APPROVE_WITH_NITS):
+      // the success path also needs drain-before-exit. The trailing
+      // `process.exit(result.code)` at the end of cmdReview would
+      // otherwise terminate before Node flushes an 8 MB JSON write to
+      // a pipe — `gemini:review --json | jq` could see truncation +
+      // exit 0. Same callback pattern as the schema-mismatch branch.
+      process.stdout.write(json, () => process.exit(result.code ?? 0));
+      return;
     } else {
       // No balanced JSON object found anywhere in the stream. Emit a
       // structured stderr warning AND the raw stdout, then exit non-zero
       // so callers that piped us into `| jq` get a clear failure instead
       // of garbage. This is stricter than the pre-v0.6 wrapper path,
       // which silently emitted garbage when JSON.parse failed.
+      // v0.6.1 round-3 (Codex high): same drain-before-exit pattern
+      // — `fullOut` can reach MAX_REVIEW_JSON_BYTES (8 MB), and a bare
+      // `process.exit(1)` after a sync write of that size truncates.
       process.stderr.write(
         `[gemini-plugin] review --json: no parseable JSON object in stdout. ` +
         `Raw output follows on stdout for debugging. Job ${meta.id} — also at /gemini:result ${meta.id}.\n`
       );
-      process.stdout.write(fullOut);
-      process.exit(1);
+      process.stdout.write(fullOut, () => process.exit(1));
+      return;
     }
   }
 
