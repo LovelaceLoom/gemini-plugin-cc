@@ -275,9 +275,20 @@ async function cmdAsk({ flags, positional }) {
     });
 
     let timer = null;
+    let closeHandled = false;   // tracks whether the `close` event handler has run; see timer guard below
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
-        if (proc.exitCode !== null || proc.signalCode !== null) return;
+        // v0.6.1 round-2 Codex high: don't early-return on
+        // `proc.exitCode !== null`. The leader's exitCode is set on
+        // Node's `exit` event, which fires BEFORE `close` — and `close`
+        // is delayed until all stdio streams close. If agy printed the
+        // sentinel + exited 0 but a tool descendant kept stdout open,
+        // the timer would see exitCode set and skip the kill, leaving
+        // the descendant alive past the user's deadline with allowlisted
+        // env. Now we only skip if `close` has already handled cleanup;
+        // otherwise we kill the group regardless of leader state (the
+        // group kill is harmless on an empty group — ESRCH is caught).
+        if (closeHandled) return;
         timedOut = true;
         // Emit the timeout message SYNCHRONOUSLY here, not in the close
         // handler. The close handler may take up to graceMs because it
@@ -291,6 +302,7 @@ async function cmdAsk({ flags, positional }) {
     }
 
     proc.on("close", async code => {
+      closeHandled = true;
       if (timer) clearTimeout(timer);
       // Await the kill sequence so the inner SIGKILL has a chance to fire
       // before process.exit cancels it. Without this await, an agy child
@@ -399,6 +411,7 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
 
     let timedOut = false;
     let timeoutTimer = null;
+    let closeHandled = false;   // tracks whether the `close` event handler has run; see timer guard below
     // Hold the kill Promise so the close handler can await it before
     // exiting. Without this, process.exit cancels the pending SIGKILL
     // timer inside terminateProcessTree and SIGTERM-ignoring descendants
@@ -406,13 +419,14 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
     let killPromise = null;
     if (timeoutMs > 0) {
       timeoutTimer = setTimeout(() => {
-        // The process may have exited cleanly between when the timer was
-        // queued and when this callback runs. clearTimeout is called inside
-        // proc.on('close'), but if both events land in the same event-loop
-        // turn the timer can fire microseconds before the close handler
-        // gets a chance to cancel it. Skipping when the child has already
-        // exited prevents mislabeling a successful run as `timed-out`.
-        if (proc.exitCode !== null || proc.signalCode !== null) return;
+        // v0.6.1 round-2 Codex high: only skip the kill when the close
+        // handler has actually run (and therefore handled cleanup). The
+        // old `proc.exitCode !== null` guard misfired when agy printed
+        // the sentinel + exited 0 but a tool descendant kept stdio
+        // open — exitCode was set on `exit` but `close` never fired,
+        // so the timer skipped and descendants leaked. Now we gate on
+        // closeHandled, which is set only inside the close handler.
+        if (closeHandled) return;
         timedOut = true;
         // Mirror killJob's pattern: write status BEFORE termination so the
         // close handler sees `timed-out` and does not race-overwrite it
@@ -444,6 +458,7 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
     });
 
     proc.on("close", async code => {
+      closeHandled = true;
       if (timeoutTimer) clearTimeout(timeoutTimer);
       // Await SIGKILL escalation BEFORE closing fds / emitting status so
       // that any descendants the leader spawned get fully cleaned up.
@@ -670,17 +685,21 @@ async function cmdReview({ flags, positional }, { adversarial }) {
     const parsed = extractJsonObject(fullOut);
     if (parsed !== null) {
       const why = validateReviewSchemaShallow(parsed);
-      process.stdout.write(JSON.stringify(parsed, null, 2) + "\n");
+      const json = JSON.stringify(parsed, null, 2) + "\n";
       if (why) {
         // Schema mismatch: emit the parsed payload (downstream consumers
         // can inspect what came back) + a stderr warning + exit non-zero
         // so machine consumers (`| jq`, CI gates) don't silently treat
-        // a malformed envelope as a successful structured review. v0.6.1
-        // fix — Codex round-1 cross-check flagged that v0.6.0 emitted
-        // the payload with exit 0, masking the schema failure.
+        // a malformed envelope as a successful structured review.
+        // v0.6.1 round-2 Grok finding: ensure stdout flushes before exit
+        // by passing a callback to `write`. Bare `process.exit(1)` after
+        // a synchronous `write` can drop the buffered payload on TTYs /
+        // pipes, leaving `| jq` to see "exit 1 with empty input".
         process.stderr.write(`[gemini-plugin] review --json: schema mismatch (${why}). Returning parsed payload.\n`);
-        process.exit(1);
+        process.stdout.write(json, () => process.exit(1));
+        return;
       }
+      process.stdout.write(json);
     } else {
       // No balanced JSON object found anywhere in the stream. Emit a
       // structured stderr warning AND the raw stdout, then exit non-zero

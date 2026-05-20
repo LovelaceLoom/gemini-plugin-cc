@@ -56,7 +56,11 @@ function emitInfraFailure(reason) {
 function readStdinSync() {
   // Synchronously read all of fd 0. Claude Code closes stdin after writing
   // the hook input JSON, so this returns promptly on EOF.
+  // TTY guard (v0.6.1 round-2 Gemini cross-check): if invoked manually
+  // (no piped input), `readFileSync(0)` blocks indefinitely waiting for
+  // Ctrl+D. Same fix pattern as session-lifecycle-hook.mjs.
   try {
+    if (process.stdin.isTTY) return "";
     return fs.readFileSync(0, "utf8");
   } catch {
     return "";
