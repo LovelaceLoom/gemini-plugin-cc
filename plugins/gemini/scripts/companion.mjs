@@ -314,6 +314,12 @@ async function cmdAsk({ flags, positional }) {
       if (!timedOut && code === 0 && detectAgyPrintTimeout(outTail)) {
         timedOut = true;
         process.stderr.write(`\n[gemini-plugin] ask timed out via agy --print-timeout (inner cap fired before companion timer). Re-run with --timeout 0 to disable.\n`);
+        // Sentinel-detected path: agy self-terminated, but tool children
+        // it spawned (bash, git, etc.) may still be alive in the same
+        // process group. terminateProcessTree was wired only into the
+        // setTimeout path; without this call, descendants survive with
+        // the user's privileges and allowlisted env. v0.6.1 Grok new A.
+        await terminateProcessTree(proc.pid).catch(() => {});
       }
       if (timedOut) {
         if (errBuf) process.stderr.write(sanitizeForTerminal(errBuf));
@@ -467,6 +473,12 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
         meta.status = "timed-out";
         meta.ended_at = new Date().toISOString();
         try { writeJobMeta(meta.id, meta); } catch {}
+        // Sentinel-detected path: agy self-terminated, but tool children
+        // it spawned may still be alive in the process group.
+        // terminateProcessTree was wired only into the setTimeout path
+        // (line ~370); without this call, descendants survive past job
+        // close with the user's privileges. v0.6.1 Grok new A.
+        await terminateProcessTree(proc.pid).catch(() => {});
       }
 
       // killJob (cmdCancel) and the timeout timer both write a sticky status
@@ -658,13 +670,17 @@ async function cmdReview({ flags, positional }, { adversarial }) {
     const parsed = extractJsonObject(fullOut);
     if (parsed !== null) {
       const why = validateReviewSchemaShallow(parsed);
-      if (why) {
-        // Schema mismatch: emit the parsed payload anyway, with a stderr
-        // warning. Downstream consumers can still inspect what came back
-        // even if it doesn't match our expected envelope.
-        process.stderr.write(`[gemini-plugin] review --json: schema mismatch (${why}). Returning parsed payload.\n`);
-      }
       process.stdout.write(JSON.stringify(parsed, null, 2) + "\n");
+      if (why) {
+        // Schema mismatch: emit the parsed payload (downstream consumers
+        // can inspect what came back) + a stderr warning + exit non-zero
+        // so machine consumers (`| jq`, CI gates) don't silently treat
+        // a malformed envelope as a successful structured review. v0.6.1
+        // fix — Codex round-1 cross-check flagged that v0.6.0 emitted
+        // the payload with exit 0, masking the schema failure.
+        process.stderr.write(`[gemini-plugin] review --json: schema mismatch (${why}). Returning parsed payload.\n`);
+        process.exit(1);
+      }
     } else {
       // No balanced JSON object found anywhere in the stream. Emit a
       // structured stderr warning AND the raw stdout, then exit non-zero

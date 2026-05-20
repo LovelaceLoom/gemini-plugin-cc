@@ -227,6 +227,51 @@ test("geminiBaseArgs: write mode emits --dangerously-skip-permissions only", () 
   assert.deepEqual(args, ["--dangerously-skip-permissions"]);
 });
 
+test("geminiBaseArgs: GEMINI_PLUGIN_SANDBOX=1 enables --sandbox on read-only paths (v0.6.1 opt-in)", () => {
+  // v0.6.1 compromise: Codex wanted --sandbox on-by-default (high-severity
+  // hardening against prompt-injected tool calls); Grok pushed back, citing
+  // under-documented agy 1.0 sandbox semantics and silent-failure risk on
+  // legitimate read-only tool calls. No 2+ consensus → opt-in via env var.
+  // Documented tradeoff: false-positives (sandbox wrongly restricts a
+  // legitimate read) are invisible failures; false-negatives (no sandbox,
+  // prompt injection reaches shell) are the threat --sandbox defends against.
+  const orig = process.env.GEMINI_PLUGIN_SANDBOX;
+  process.env.GEMINI_PLUGIN_SANDBOX = "1";
+  try {
+    assert.deepEqual(geminiBaseArgs({ readOnly: true }), ["--sandbox"]);
+  } finally {
+    if (orig === undefined) delete process.env.GEMINI_PLUGIN_SANDBOX;
+    else process.env.GEMINI_PLUGIN_SANDBOX = orig;
+  }
+});
+
+test("geminiBaseArgs: GEMINI_PLUGIN_SANDBOX=1 does NOT add --sandbox to write mode (write mode is already explicit)", () => {
+  // Write mode is gated by GEMINI_PLUGIN_ALLOW_WRITE; under that gate the
+  // user has explicitly opted IN to --dangerously-skip-permissions. Adding
+  // --sandbox on top would be contradictory (sandbox restricts the very
+  // tools the user just authorized). Write mode takes precedence.
+  const orig = process.env.GEMINI_PLUGIN_SANDBOX;
+  process.env.GEMINI_PLUGIN_SANDBOX = "1";
+  try {
+    assert.deepEqual(geminiBaseArgs({ readOnly: false }), ["--dangerously-skip-permissions"]);
+  } finally {
+    if (orig === undefined) delete process.env.GEMINI_PLUGIN_SANDBOX;
+    else process.env.GEMINI_PLUGIN_SANDBOX = orig;
+  }
+});
+
+test("geminiBaseArgs: GEMINI_PLUGIN_SANDBOX unset → no --sandbox (default off)", () => {
+  // Confirms the default-off contract: even on read-only, the flag must
+  // not appear unless the user explicitly set the env var.
+  const orig = process.env.GEMINI_PLUGIN_SANDBOX;
+  delete process.env.GEMINI_PLUGIN_SANDBOX;
+  try {
+    assert.deepEqual(geminiBaseArgs({ readOnly: true }), []);
+  } finally {
+    if (orig !== undefined) process.env.GEMINI_PLUGIN_SANDBOX = orig;
+  }
+});
+
 test("geminiBaseArgs: model/jsonOutput parameters are accepted but emit no flags (back-compat)", () => {
   // agy 1.0 has no --model and no -o json; these legacy params are
   // accepted by the function for back-compat with existing callers but

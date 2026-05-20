@@ -173,6 +173,21 @@ is set in the environment. Set it intentionally, ideally per-workspace
 via `~/.claude/settings.json`'s `env` field, only in trees where you
 accept that an agent can edit files.
 
+### Sandbox mode (opt-in, v0.6.1+)
+
+Read-only invocations (`/gemini:ask`, `/gemini:review`, the stop-review-gate
+hook) accept agy without any restrictions by default. To run agy with its
+own `--sandbox` flag (which "Runs in a sandbox with terminal restrictions
+enabled"), set `GEMINI_PLUGIN_SANDBOX=1` in the env. This hardens against
+a prompt-injected review or stop-gate run reaching agy's unsandboxed
+terminal/tool surface.
+
+Tradeoff: false-positives (sandbox wrongly restricts a legitimate read
+that needs a shell tool) become invisible failures; the default is off
+until agy 1.x's sandbox semantics stabilize. The flag is ignored for
+`--write` paths — write mode is already an explicit user opt-in to the
+opposite policy (`--dangerously-skip-permissions`).
+
 ### Stop-review-gate strict mode
 
 By default the stop hook **fails open** on infrastructure errors (agy

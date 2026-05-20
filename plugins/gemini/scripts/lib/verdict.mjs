@@ -176,9 +176,17 @@ export const extractFirstJsonObject = extractJsonObject;
 export function parseVerdict(raw) {
   const parsed = extractJsonObject(raw);
   if (!parsed || typeof parsed !== "object") return null;
-  if (parsed.decision !== "allow" && parsed.decision !== "block") return null;
+  // Case-insensitive comparison. v0.6.0 was strictly `"allow"` / `"block"`,
+  // so a model emitting `"ALLOW"`, `"Block"`, or any other casing returned
+  // null. In STRICT mode that null routed through emitInfraFailure →
+  // emitBlock, force-blocking a legitimate verdict; in normal mode it
+  // fail-opened. Confirmed by Codex + Grok + Gemini (self-audit) for
+  // v0.6.1. trim() handles trailing whitespace from messy LLM output.
+  if (typeof parsed.decision !== "string") return null;
+  const decision = parsed.decision.trim().toLowerCase();
+  if (decision !== "allow" && decision !== "block") return null;
   return {
-    decision: parsed.decision,
+    decision,
     reason: typeof parsed.reason === "string" ? parsed.reason : ""
   };
 }

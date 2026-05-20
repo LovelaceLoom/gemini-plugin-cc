@@ -1,5 +1,92 @@
 # Changelog
 
+## 0.6.1 — Post-ship audit findings from Gemini (and cross-checked by Codex + Grok)
+
+After v0.6.0 shipped, the agy binary itself was asked to audit its own
+plugin code via `/gemini:rescue`. Gemini surfaced 4 findings that nine
+prior rounds of `/grok:aggregate-review` had missed. A fresh
+cross-check (Codex + Gemini-adversarial + Grok in parallel) confirmed
+two real bugs, agreed on an opt-in default for a third, and discovered
+two additional issues. All four confirmed items are fixed in v0.6.1.
+
+### Fixes
+
+- **Case-insensitive `parseVerdict` decision** (Gemini self-audit
+  Finding 1 — HIGH in STRICT mode, MEDIUM otherwise; cross-confirmed
+  by Codex + Grok). `lib/verdict.mjs:179` was strictly
+  `parsed.decision !== "allow" && parsed.decision !== "block"`. A
+  model emitting `"ALLOW"`, `"Block"`, or any other casing returned
+  null. In STRICT mode that null routed through `emitInfraFailure` →
+  `emitBlock`, force-blocking a legitimate verdict; in normal mode it
+  fail-opened. Fix: lowercase + trim the decision before validating.
+  Added defensive type guard against non-string decisions.
+
+- **TTY guard in `session-lifecycle-hook`** (Gemini Finding 2 —
+  MEDIUM; cross-confirmed by Codex + Grok). `fs.readFileSync(0,
+  "utf8")` at line 23 had no `process.stdin.isTTY` check. A developer
+  running the hook manually for debugging would hang on the
+  synchronous stdin read until Ctrl+D. Fix: early-return
+  `process.cwd()` when stdin is a TTY (Claude Code always pipes a
+  closed stream; TTY means manual).
+
+- **Opt-in `agy --sandbox` for read-only paths via
+  `GEMINI_PLUGIN_SANDBOX=1`** (Gemini Finding 3; Codex argued for
+  on-by-default, Grok argued for off-by-default). No 2+ consensus
+  either way → compromise: add the flag behind an env-var opt-in,
+  default off. agy 1.0's `--sandbox` "Runs in a sandbox with terminal
+  restrictions enabled" — hardening against prompt-injected tool
+  calls reaching the user's shell. Documented tradeoff: false-
+  positives (sandbox wrongly restricts a legitimate read) are
+  invisible failures; false-negatives (no sandbox, prompt injection
+  reaches shell) are the threat the flag defends against. Future
+  release may flip the default once agy's sandbox behavior stabilizes.
+
+- **`/gemini:review --json` exits non-zero on schema mismatch**
+  (Codex NEW). v0.6.0 emitted a stderr warning + the payload + exit
+  0 when `validateReviewSchemaShallow` rejected the parsed object —
+  machine consumers (`| jq`, CI gates) silently treated a malformed
+  envelope as a successful structured review. Fix: still emit the
+  payload (downstream can inspect what came back), but exit 1 so
+  pipelines fail loudly.
+
+- **`terminateProcessTree` called on sentinel-detected timeout path**
+  (Grok NEW A — security-adjacent). When `detectAgyPrintTimeout`
+  fires (agy self-terminated via its own --print-timeout), v0.6.0
+  set `timedOut = true` but never called `terminateProcessTree`.
+  That helper was only wired into the Node-side `setTimeout` path.
+  Tool descendants agy spawned (bash, git, etc.) survived past the
+  job's apparent end, with the user's privileges and allowlisted env.
+  Fixed in cmdAsk, runJob, and the stop-review-gate hook — sentinel
+  detection now awaits `terminateProcessTree(proc.pid)` before
+  emitting the timeout exit.
+
+### Acknowledged but deferred to v0.6.2
+
+- **Grok NEW B: unbounded on-disk job logs** (`runJob` writes every
+  byte of agy stdout/stderr to `${id}.stdout.log` / `.stderr.log`
+  with no size cap). A verbose adversarial task within the
+  user-supplied `--timeout` window can fill the plugin data
+  partition. Worth a per-job log size cap, but the existing
+  `MAX_JOB_BUF` in-memory cap + `--print-timeout` already bound
+  practical impact; deferring as a hygiene item.
+
+- **Gemini self-audit Finding 4: `withConfigLock` reclaim race**.
+  Gemini's own analysis labeled this "extremely low" probability
+  (requires 10s+ stall between `openSync` and PID write). Already
+  acknowledged in v0.5.11 design notes; the mtime + PID liveness
+  guards together bound the practical exposure.
+
+### Tests
+
+6 new tests, total 137 → 143:
+- `parseVerdict`: 3 new tests covering case-insensitivity (ALLOW /
+  Allow / BLOCK / Block + whitespace), still-rejects unknown
+  decisions even with case normalization, defensive non-string
+  rejection.
+- `geminiBaseArgs`: 3 new tests covering `GEMINI_PLUGIN_SANDBOX=1`
+  on read-only adds `--sandbox`, write mode is unaffected, default
+  off remains zero flags.
+
 ## 0.6.0 — Migration to Google Antigravity CLI (`agy`)
 
 **Breaking.** Google released Antigravity 2.0 at I/O 2026 on 2026-05-19 and

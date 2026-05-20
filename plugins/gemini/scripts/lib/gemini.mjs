@@ -272,7 +272,19 @@ export function geminiBaseArgs({ readOnly = true, model, jsonOutput = false } = 
     );
   }
   const args = [];
-  if (!readOnly) args.push("--dangerously-skip-permissions");
+  if (!readOnly) {
+    args.push("--dangerously-skip-permissions");
+  } else if (process.env.GEMINI_PLUGIN_SANDBOX === "1") {
+    // Opt-in agy --sandbox for read-only invocations. Codex round-1 of
+    // v0.6.1 wanted this on-by-default (high-severity hardening against
+    // prompt-injected tool calls); Grok pushed back, citing
+    // under-documented agy 1.0 sandbox semantics and silent-failure
+    // risk on legitimate read-only tool calls. Compromise (no 2+
+    // consensus either way): default off, opt-in via env var. Documented
+    // tradeoff in README. Once agy's sandbox behavior stabilizes,
+    // future release may flip the default.
+    args.push("--sandbox");
+  }
   return args;
 }
 

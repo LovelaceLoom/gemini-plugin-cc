@@ -20,6 +20,14 @@ const phase = process.argv[2] || "SessionStart";
 // state directory entirely.
 function resolveHookCwd() {
   try {
+    // TTY guard. When this hook is invoked manually (e.g. for debugging)
+    // with no piped input, `fs.readFileSync(0, "utf8")` blocks until
+    // Ctrl+D — the hook hangs indefinitely instead of falling back to
+    // process.cwd(). Claude Code always pipes hook input as a closed
+    // stream, so a TTY here means "ran manually". Skip the read and
+    // use process.cwd() directly. v0.6.1 fix — confirmed by Codex +
+    // Grok + Gemini self-audit.
+    if (process.stdin.isTTY) return process.cwd();
     const hookInput = fs.readFileSync(0, "utf8");
     if (hookInput) {
       const parsed = JSON.parse(hookInput);

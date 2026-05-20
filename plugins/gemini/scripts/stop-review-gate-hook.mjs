@@ -187,6 +187,13 @@ function main() {
     // trailing sentinel line.
     if (!timedOut && code === 0 && detectAgyPrintTimeout(outTail)) {
       timedOut = true;
+      // Sentinel-detected: agy self-terminated, but any tool children
+      // it spawned during the 12-min hook window are still alive in
+      // the process group. terminateProcessTree was only wired into
+      // the setTimeout path. Without this call, descendants survive
+      // past hook exit with the user's allowlisted env. v0.6.1 Grok
+      // new A.
+      await terminateProcessTree(proc.pid).catch(() => {});
     }
     if (timedOut) {
       emitInfraFailure("review gate timed out");

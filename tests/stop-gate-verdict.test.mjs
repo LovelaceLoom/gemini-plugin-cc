@@ -282,6 +282,33 @@ test("extractJsonObject: multiple consecutive stray { still finds JSON eventuall
   assert.deepEqual(r, { good: true });
 });
 
+test("parseVerdict: case-insensitive decision values (v0.6.1)", () => {
+  // v0.6.0 was strictly `"allow"` / `"block"`. A model that emitted any
+  // other casing returned null. In STRICT mode that null routed through
+  // emitInfraFailure → emitBlock, force-blocking a legitimate verdict.
+  // Confirmed by Codex + Grok + Gemini (self-audit) for v0.6.1.
+  assert.deepEqual(parseVerdict('{"decision":"ALLOW","reason":"ok"}'), { decision: "allow", reason: "ok" });
+  assert.deepEqual(parseVerdict('{"decision":"Allow","reason":""}'), { decision: "allow", reason: "" });
+  assert.deepEqual(parseVerdict('{"decision":"BLOCK","reason":"no"}'), { decision: "block", reason: "no" });
+  assert.deepEqual(parseVerdict('{"decision":"Block","reason":"X"}'), { decision: "block", reason: "X" });
+  // Tolerant of trailing whitespace too.
+  assert.deepEqual(parseVerdict('{"decision":"  ALLOW  ","reason":"ok"}'), { decision: "allow", reason: "ok" });
+});
+
+test("parseVerdict: still rejects unknown decision values even with case normalization", () => {
+  // Defense-in-depth: lowercasing doesn't turn "yolo" or "approve" into
+  // valid decisions; only the canonical two are accepted.
+  assert.equal(parseVerdict('{"decision":"YOLO","reason":"x"}'), null);
+  assert.equal(parseVerdict('{"decision":"approve","reason":"x"}'), null);
+});
+
+test("parseVerdict: rejects non-string decision (defensive)", () => {
+  // typeof guard prevents .toLowerCase() throwing on boolean/number.
+  assert.equal(parseVerdict('{"decision":true,"reason":"x"}'), null);
+  assert.equal(parseVerdict('{"decision":1,"reason":"x"}'), null);
+  assert.equal(parseVerdict('{"decision":null,"reason":"x"}'), null);
+});
+
 test("parseVerdict: legitimate block verdict containing the word 'permission' is honored, not misclassified as auth failure", () => {
   // Round-2 reviewer (Codex high-severity) found that classifyAuthBlob's
   // `permission` regex was matching the word inside a legitimate block
