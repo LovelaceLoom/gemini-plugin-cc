@@ -1,7 +1,7 @@
 {
   "name": "gemini",
-  "version": "0.5.14",
-  "description": "Use Gemini from Claude Code to ask questions, review code, or delegate tasks. Wraps the local @google/gemini-cli.",
+  "version": "0.6.0",
+  "description": "Use Google's Antigravity CLI (`agy`, the successor to Gemini CLI) from Claude Code to ask questions, review code, or delegate tasks. Wraps the local `agy` binary.",
   "author": {
     "name": "taibaran"
   }

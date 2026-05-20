@@ -1,5 +1,88 @@
 # Changelog
 
+## 0.6.0 — Migration to Google Antigravity CLI (`agy`)
+
+**Breaking.** Google released Antigravity 2.0 at I/O 2026 on 2026-05-19 and
+announced that the consumer-tier Gemini CLI (`gemini`) sunsets on
+2026-06-18. The new CLI is a Go binary called `agy`. This release migrates
+the plugin from spawning `gemini` to spawning `agy`. Enterprise Gemini
+Code Assist Standard/Enterprise customers can stay on the v0.5.x branch;
+everyone else needs `agy` installed.
+
+### What you need on your machine
+
+- `agy` 1.0.0 or newer in `PATH` (install with the official curl/PowerShell
+  one-liner from `antigravity.google/cli/`). The old `npm install -g
+  @google/gemini-cli` step is no longer used.
+- A completed `agy` sign-in (`!agy` once, finish the Google OAuth flow in
+  the browser). `agy` stores credentials in the OS keyring;
+  `GEMINI_API_KEY` is still honored as a fallback for enterprise setups.
+
+### Flag translation table (internal — for plugin maintainers)
+
+| Old gemini-cli flag (≤ v0.5.14) | New agy flag (≥ v0.6.0) | Notes |
+|---|---|---|
+| `gemini -p "<prompt>"` | `agy -p "<prompt>"` | identical surface |
+| `--yolo` / `--approval-mode yolo` | `--dangerously-skip-permissions` | exact equivalent |
+| `--approval-mode plan` (read-only) | (default, no flag) | agy is read-only by default |
+| `--skip-trust` | (removed) | agy uses settings.json `trustedWorkspaces` |
+| `-o json` | (removed) | agy has no JSON wrapper; the review prompt itself asks for fenced JSON, and companion.mjs strips the fence |
+| `--model <id>` | (removed) | agy binds its model internally; the plugin's `effectiveModel()` is preserved for back-compat reporting only |
+| `--include-directories X Y` | `--add-dir X --add-dir Y` | now flag-per-dir (not used yet in this release) |
+| (none) | `--print-timeout 30s` | agy-side wait cap; used by the auth probe and complementary to Node's SIGTERM timer |
+
+### What `/gemini:*` commands now do
+
+All slash commands still start with the `gemini:` prefix (the plugin name
+is unchanged; renaming would break marketplace links and muscle memory).
+Under the hood they spawn `agy` instead of `gemini`:
+
+- `/gemini:setup` — checks for `agy`, runs an auth probe (`agy -p "OK"
+  --print-timeout 30s`), reports the result. Install hint now points at
+  `antigravity.google/cli/` instead of npm.
+- `/gemini:ask`, `/gemini:review`, `/gemini:adversarial-review`,
+  `/gemini:task`, `/gemini:rescue` — all spawn `agy -p <prompt>` plus
+  `--dangerously-skip-permissions` in write mode (`--write`, still gated
+  by `GEMINI_PLUGIN_ALLOW_WRITE=1`).
+- `/gemini:review --json` — agy has no `-o json` mode, so the wrapper
+  unwrap logic was replaced by direct parsing with markdown-fence stripping
+  on the raw stdout. Behavior is the same from the caller's POV.
+- Stop-time review gate — same diff capture + prompt, just spawning `agy`.
+
+### Env-var allowlist (no behavior change, but the docstrings are now
+truthful)
+
+`cleanGeminiEnv()` still scrubs the spawned process's environment to an
+allowlist (PATH/HOME/locale/XDG/proxy/auth/NODE_EXTRA_CA_CERTS). The
+`GEMINI_API_KEY`, `GOOGLE_GENAI_USE_*`, and Vertex variables stay in the
+allowlist as no-op pass-throughs — agy uses the system keyring by default
+but those env vars remain available for users on enterprise setups that
+rely on them.
+
+### Tests
+
+105 tests pass (no net change in count from v0.5.14):
+
+- `tests/gemini.test.mjs` — 4 new tests covering `CLI_BINARY`, the new
+  `geminiBaseArgs` contract (empty for read-only, single
+  `--dangerously-skip-permissions` for write), and back-compat acceptance
+  of the legacy `model`/`jsonOutput` params (which produce no flags).
+  `checkMinVersion` cases retargeted to agy 1.0.0; old gemini-cli 0.39.1
+  case now intentionally fails the floor as it should.
+- `tests/state.test.mjs` — silent-failure regression test fake binary
+  renamed from `gemini` to `agy`. All other state tests carry over
+  unchanged.
+
+### Known follow-ups
+
+- `--add-dir` is supported by agy but not yet exposed by any slash command.
+  Future release could let `/gemini:review` / `/gemini:rescue` add
+  extra workspace directories to agy's context (it has a 1M-token window
+  to spare).
+- The `effectiveModel()` / `MODEL_FALLBACK_CHAIN` / `setActiveModel`
+  surface is now informational only. Future releases may drop it once
+  downstream readers migrate.
+
 ## 0.5.14 — Two findings from `/grok:aggregate-review` against the v0.5.13 fix
 
 Ran `/grok:aggregate-review` (Codex + Gemini + Grok in parallel) against

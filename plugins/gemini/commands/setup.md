@@ -1,7 +1,7 @@
 ---
-description: Check whether the local Gemini CLI is ready and optionally toggle the stop-time review gate
+description: Check whether the local Antigravity CLI (`agy`) is ready and optionally toggle the stop-time review gate
 argument-hint: '[--enable-review-gate|--disable-review-gate] [--json]'
-allowed-tools: Bash(node:*), Bash(npm:*), AskUserQuestion
+allowed-tools: Bash(node:*), AskUserQuestion
 ---
 
 Run:
@@ -10,31 +10,28 @@ Run:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/companion.mjs" setup --json "$ARGUMENTS"
 ```
 
-If the result says Gemini is unavailable and npm is available:
-- Use `AskUserQuestion` exactly once to ask whether Claude should install Gemini now.
-- Put the install option first and suffix it with `(Recommended)`.
+If the result says `agy` is unavailable:
+- Use `AskUserQuestion` exactly once to ask whether the user wants the install instructions surfaced now.
+- The plugin does NOT auto-install agy. Google's installer is a curl-piped shell script from `antigravity.google/cli/` and downloads a Go binary; that is a deliberate user action, not something the plugin should ever run on the user's behalf.
 - Use these two options:
-  - `Install Gemini CLI (Recommended)`
+  - `Show install instructions (Recommended)`
   - `Skip for now`
-- If the user chooses install, run:
+- If the user chooses install, surface the exact one-liner verbatim (do NOT execute it):
 
-```bash
-npm install -g @google/gemini-cli
+```
+# macOS / Linux
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+
+# Windows (PowerShell)
+irm https://antigravity.google/cli/install.ps1 | iex
 ```
 
-- Then rerun:
+- Tell the user to re-run `/gemini:setup` after the install finishes.
 
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/companion.mjs" setup --json "$ARGUMENTS"
-```
+If `agy` is installed but not authenticated, the JSON `nextSteps` will spell out the options. Present them verbatim. The two valid options are:
 
-If Gemini is already installed or npm is unavailable:
-- Do not ask about installation.
-
-If Gemini is installed but not authenticated, the JSON `nextSteps` will spell out the two options. Present them to the user verbatim. The two valid options are:
-
-1. Run `!gemini` once and complete the Google OAuth flow.
-2. Set `GEMINI_API_KEY` (free key from https://aistudio.google.com/app/apikey) — either inline (`export GEMINI_API_KEY=...`) or in `~/.claude/settings.json` under `env`.
+1. Run `!agy` once and complete the Google sign-in flow in the browser (agy stores credentials in the system keyring).
+2. Set `GEMINI_API_KEY` (free key from https://aistudio.google.com/app/apikey) — either inline (`export GEMINI_API_KEY=...`) or in `~/.claude/settings.json` under `env`. agy honors this as a fallback for enterprise setups.
 
 Output rules:
 - Present the parsed setup output as a short status block to the user.

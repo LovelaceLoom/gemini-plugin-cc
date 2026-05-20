@@ -20,7 +20,7 @@ import {
   which, geminiVersion, classifyAuthBlob,
   detectAuthSource, geminiBaseArgs, effectiveModel, DEFAULT_MODEL,
   cleanGeminiEnv, probeWithFallback, checkMinVersion, MIN_GEMINI_VERSION,
-  MODEL_FALLBACK_CHAIN
+  MODEL_FALLBACK_CHAIN, CLI_BINARY
 } from "./lib/gemini.mjs";
 import { buildReviewPrompt } from "./lib/prompts.mjs";
 import { renderJobTable, renderJobDetails, fmtTime, TerminalSanitizer, sanitizeForTerminal } from "./lib/render.mjs";
@@ -106,7 +106,7 @@ function cmdSetup({ flags }) {
     result.npm.detail = "not found";
   }
 
-  const gemBin = which("gemini");
+  const gemBin = which(CLI_BINARY);
   if (gemBin) {
     result.gemini.available = true;
     const rawVer = geminiVersion();
@@ -116,12 +116,12 @@ function cmdSetup({ flags }) {
     if (!verCheck.ok) {
       result.gemini.version_warning = `${verCheck.reason}`;
       result.nextSteps.push(
-        `Upgrade Gemini CLI: \`npm install -g @google/gemini-cli@latest\`. Plugin requires >= ${MIN_GEMINI_VERSION}; detected ${verCheck.current || "unknown"}.`
+        `Upgrade Antigravity CLI: \`agy update\`. Plugin requires >= ${MIN_GEMINI_VERSION}; detected ${verCheck.current || "unknown"}.`
       );
     }
   } else {
     result.gemini.detail = "not installed";
-    result.nextSteps.push("Install Gemini CLI: `npm install -g @google/gemini-cli`");
+    result.nextSteps.push("Install Antigravity CLI (`agy`) from https://antigravity.google/cli/ — see /gemini:setup for the curl one-liner.");
   }
 
   if (gemBin) {
@@ -156,16 +156,14 @@ function cmdSetup({ flags }) {
     }
     if (!probe.ok) {
       if (probe.detail === "model unavailable") {
-        // Read the candidates from MODEL_FALLBACK_CHAIN so this stays in sync
-        // when the chain changes; deduplicate against the default to avoid
-        // listing the same id twice.
-        const tried = [result.model.default, ...MODEL_FALLBACK_CHAIN.filter(m => m !== result.model.default)];
+        // agy 1.0 binds the model internally; surface the raw probe error
+        // instead of suggesting --model overrides that the CLI cannot honor.
         result.nextSteps.push(
-          `No fallback-chain model is available for this account. Tried: ${tried.join(", ")}. Override with --model or GEMINI_PLUGIN_MODEL.`
+          `agy reports the bundled model is unavailable for this account. Run \`agy update\` or sign in to an account with access.`
         );
       } else {
         result.nextSteps.push(
-          "Authenticate Gemini. Either:\n  • Run `!gemini` once and complete the Google OAuth flow, OR\n  • Set GEMINI_API_KEY (free key from https://aistudio.google.com/app/apikey)."
+          "Authenticate Antigravity. Run `!agy` once and complete the Google sign-in flow; agy stores credentials in the system keyring. GEMINI_API_KEY (https://aistudio.google.com/app/apikey) is honored as a fallback for enterprise setups."
         );
       }
     }
@@ -186,15 +184,15 @@ function cmdSetup({ flags }) {
     }
     console.log(`Node:         ${result.node.detail}`);
     console.log(`npm:          ${result.npm.available ? result.npm.detail : "missing"}`);
-    console.log(`Gemini:       ${result.gemini.detail}`);
+    console.log(`agy:          ${result.gemini.detail}`);
     console.log(`Auth:         ${result.auth.available ? "✅ working" : "❌ " + result.auth.detail}${result.auth.source ? ` (${result.auth.source})` : ""}`);
-    console.log(`Model:        ${result.model.active}${result.model.override ? "  (via GEMINI_PLUGIN_MODEL)" : "  (plugin default)"}`);
+    console.log(`Model:        ${result.model.active}${result.model.override ? "  (via GEMINI_PLUGIN_MODEL, informational only — agy binds its own model)" : "  (agy default)"}`);
     console.log(`Review gate:  ${result.reviewGateEnabled ? "enabled" : "disabled"}`);
     if (result.nextSteps.length) {
       console.log("\nNext steps:");
       for (const step of result.nextSteps) console.log(`- ${step}`);
     } else {
-      console.log("\n✅ Gemini plugin is ready.");
+      console.log("\n✅ Antigravity plugin is ready.");
     }
   }
   process.exit(result.ready ? 0 : 1);
@@ -212,8 +210,8 @@ async function cmdAsk({ flags, positional }) {
   // malformed --timeout is the user's typo and should be reported as such,
   // not masked behind a "gemini not installed" failure.
   const timeoutMs = resolveTimeoutMs(flags.timeout, DEFAULT_ASK_TIMEOUT_MS);
-  if (!which("gemini")) {
-    console.error("Gemini CLI not installed. Run `/gemini:setup`.");
+  if (!which(CLI_BINARY)) {
+    console.error("Antigravity CLI (`agy`) not installed. Run `/gemini:setup`.");
     process.exit(127);
   }
   const args = ["-p", prompt, ...geminiBaseArgs({ readOnly: true, model: flags.model })];
@@ -222,9 +220,9 @@ async function cmdAsk({ flags, positional }) {
   // same SIGTERM-group → SIGKILL-group escalation that review/task/stop-hook
   // use. The previous spawnSync({ timeout }) path could only SIGTERM the
   // direct child and never escalated to SIGKILL, leaving orphan descendants
-  // and a non-killable Gemini surviving past the deadline.
+  // and a non-killable CLI surviving past the deadline.
   return new Promise(resolve => {
-    const proc = spawn("gemini", args, {
+    const proc = spawn(CLI_BINARY, args, {
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
       env: cleanGeminiEnv()
@@ -294,7 +292,7 @@ async function cmdAsk({ flags, positional }) {
 
     proc.on("error", err => {
       if (timer) clearTimeout(timer);
-      process.stderr.write(`Failed to spawn gemini: ${err.message}\n`);
+      process.stderr.write(`Failed to spawn ${CLI_BINARY}: ${err.message}\n`);
       resolve();
       process.exit(127);
     });
@@ -323,7 +321,7 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
       ? ["pipe", "pipe", "pipe"]
       : ["ignore", "pipe", "pipe"];
 
-    const proc = spawn("gemini", args, { stdio, detached: true, env: cleanGeminiEnv() });
+    const proc = spawn(CLI_BINARY, args, { stdio, detached: true, env: cleanGeminiEnv() });
     meta.pid = proc.pid;
     if (timeoutMs > 0) meta.timeout_ms = timeoutMs;
     writeJobMeta(meta.id, meta);
@@ -466,7 +464,7 @@ function buildJobMeta({ kind, args, task_text, extra = {} }) {
     id,
     kind,
     pid: null,
-    command: ["gemini", ...args],
+    command: [CLI_BINARY, ...args],
     started_at: new Date().toISOString(),
     status: "running",
     stdout_path: path.join(dir, `${id}.stdout.log`),
@@ -492,8 +490,8 @@ function validateReviewSchemaShallow(obj) {
 }
 
 async function cmdReview({ flags, positional }, { adversarial }) {
-  if (!which("gemini")) {
-    console.error("Gemini CLI not installed. Run `/gemini:setup`.");
+  if (!which(CLI_BINARY)) {
+    console.error("Antigravity CLI (`agy`) not installed. Run `/gemini:setup`.");
     process.exit(127);
   }
   const scope = flags.scope || "auto";
@@ -546,19 +544,20 @@ async function cmdReview({ flags, positional }, { adversarial }) {
   try {
     result = await runJob({ args, meta, stdin: diffResult.diff, showStdout: !jsonOutput, timeoutMs });
   } catch (err) {
-    console.error(`Failed to spawn gemini: ${err.message}`);
+    console.error(`Failed to spawn ${CLI_BINARY}: ${err.message}`);
     process.exit(127);
   }
 
   if (result.timedOut) process.exit(EXIT_TIMEOUT);
 
   if (result.code === 0 && jsonOutput) {
-    // Gemini's `-o json` returns: { session_id, response, stats }. Strip the
-    // wrapper, strip markdown fences, validate shallow shape, emit clean JSON.
-    // We re-read the full stdout file from disk because runJob's outBuf is
-    // capped at MAX_JOB_BUF — a JSON payload near that cap would corrupt the
-    // parse otherwise. The on-disk file has no cap, so size-check first to
-    // avoid OOMing on a runaway response.
+    // agy 1.0 has no `-o json` mode — stdout IS the model's response
+    // directly, often wrapped in a ```json ... ``` markdown fence when
+    // the prompt asks for JSON. Strip the fence, validate shallow shape,
+    // emit clean JSON. We re-read the full stdout file from disk because
+    // runJob's outBuf is capped at MAX_JOB_BUF — a JSON payload near that
+    // cap would corrupt the parse otherwise. The on-disk file has no cap,
+    // so size-check first to avoid OOMing on a runaway response.
     let fullOut;
     let stat;
     try { stat = fs.statSync(meta.stdout_path); } catch {}
@@ -576,16 +575,16 @@ async function cmdReview({ flags, positional }, { adversarial }) {
     }
     try { fullOut = fs.readFileSync(meta.stdout_path, "utf8"); } catch { fullOut = result.outBuf; }
     try {
-      const wrapper = JSON.parse(fullOut);
-      let inner = (wrapper.response ?? "").trim();
+      let inner = (fullOut ?? "").trim();
       const fenced = inner.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
       if (fenced) inner = fenced[1].trim();
       const parsed = JSON.parse(inner);
       const why = validateReviewSchemaShallow(parsed);
       if (why) {
-        // Schema mismatch: emit the unwrapped payload anyway (the wrapper is
-        // never what a downstream JSON consumer wants), with a stderr warning.
-        process.stderr.write(`[gemini-plugin] review --json: schema mismatch (${why}). Returning unwrapped payload.\n`);
+        // Schema mismatch: emit the parsed payload anyway, with a stderr
+        // warning. Downstream consumers can still inspect what came back
+        // even if it doesn't match our expected envelope.
+        process.stderr.write(`[gemini-plugin] review --json: schema mismatch (${why}). Returning parsed payload.\n`);
       }
       process.stdout.write(JSON.stringify(parsed, null, 2) + "\n");
     } catch {
@@ -605,25 +604,27 @@ async function cmdTask({ flags, positional }) {
     process.exit(2);
   }
 
-  // The write-mode gate runs BEFORE the gemini-installed check intentionally:
+  // The write-mode gate runs BEFORE the CLI-installed check intentionally:
   // the gate is a policy decision about the local environment, not about
-  // whether Gemini is reachable. If we deferred the gate until after `which`
-  // succeeded, a CI runner without gemini would mask this refusal with a
+  // whether agy is reachable. If we deferred the gate until after `which`
+  // succeeded, a CI runner without agy would mask this refusal with a
   // generic "not installed" error — and worse, a real user would see
-  // contradictory feedback ("install gemini... oh wait, refused for safety").
+  // contradictory feedback ("install agy... oh wait, refused for safety").
   // Refusing first means the user always sees the policy reason.
   const isWrite = !!flags.write && !flags["read-only"];
   if (isWrite && process.env.GEMINI_PLUGIN_ALLOW_WRITE !== "1") {
-    // Hardening: --write puts Gemini in --approval-mode yolo, which means it
-    // can modify files in this workspace without further confirmation. The
-    // env-var gate forces the user to make an explicit, durable decision
-    // before granting that authority. Defense-in-depth — also surfaces the
-    // risk in the error message rather than silently letting yolo through.
+    // Hardening: --write passes `--dangerously-skip-permissions` to agy,
+    // which means agy can run tools (including writes / shell commands) in
+    // this workspace without further confirmation. The env-var gate forces
+    // the user to make an explicit, durable decision before granting that
+    // authority. Defense-in-depth — also surfaces the risk in the error
+    // message rather than silently letting the dangerous flag through.
     console.error("--write refused: GEMINI_PLUGIN_ALLOW_WRITE is not set to 1.");
     console.error("");
-    console.error("--write puts Gemini in approval-mode=yolo, which lets it modify files");
-    console.error("in this workspace without per-action confirmation. Only enable in a");
-    console.error("workspace where you already trust running an unattended agent.");
+    console.error("--write passes `--dangerously-skip-permissions` to agy, which lets it");
+    console.error("modify files and run shell commands in this workspace without per-action");
+    console.error("confirmation. Only enable in a workspace where you already trust running");
+    console.error("an unattended agent.");
     console.error("");
     console.error("To enable for this session:    export GEMINI_PLUGIN_ALLOW_WRITE=1");
     console.error("To enable persistently:        add it to ~/.claude/settings.json env.");
@@ -635,13 +636,13 @@ async function cmdTask({ flags, positional }) {
   // The write-gate above still fires first by design (policy > config).
   const timeoutMs = resolveTimeoutMs(flags.timeout, DEFAULT_TASK_TIMEOUT_MS);
 
-  if (!which("gemini")) {
-    console.error("Gemini CLI not installed. Run `/gemini:setup`.");
+  if (!which(CLI_BINARY)) {
+    console.error("Antigravity CLI (`agy`) not installed. Run `/gemini:setup`.");
     process.exit(127);
   }
 
   if (isWrite) {
-    process.stderr.write("[gemini-plugin] WRITE MODE ACTIVE — Gemini may modify files in this workspace.\n");
+    process.stderr.write("[gemini-plugin] WRITE MODE ACTIVE — agy may modify files in this workspace.\n");
   }
   const args = ["-p", taskText, ...geminiBaseArgs({ readOnly: !isWrite, model: flags.model })];
   const meta = buildJobMeta({
@@ -655,7 +656,7 @@ async function cmdTask({ flags, positional }) {
   try {
     result = await runJob({ args, meta, stdin: null, showStdout: true, timeoutMs });
   } catch (err) {
-    console.error(`Failed to spawn gemini: ${err.message}`);
+    console.error(`Failed to spawn ${CLI_BINARY}: ${err.message}`);
     process.exit(127);
   }
 

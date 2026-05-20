@@ -1,19 +1,30 @@
-// Gemini CLI wrapper — version detection, auth probing, arg construction,
-// and a curated environment for the spawned `gemini` process.
+// CLI wrapper — version detection, auth probing, arg construction,
+// and a curated environment for the spawned CLI process.
+//
+// Migration note (v0.6.0): this module targets Google's Antigravity CLI
+// (`agy`, Go-based, released 2026-05-19) which supersedes Gemini CLI for
+// consumer accounts. File and export names retain the `gemini` prefix
+// for back-compat with importers and the public API surface; the
+// underlying binary, flags, and version constants now refer to `agy`.
 
 import { spawnSync } from "node:child_process";
 import { readConfig } from "./state.mjs";
 
 export const AUTH_PROBE_TIMEOUT_MS = 30_000;
 
-// Defense-in-depth: the `gemini` binary inherits this Node process's full
-// environment by default, which inside Claude Code includes ANTHROPIC_API_KEY,
-// GITHUB_TOKEN, AWS_*, SSH_AUTH_SOCK, and anything else the user has exported.
-// A compromised gemini binary (supply-chain attack on @google/gemini-cli or a
-// malicious dep) would exfiltrate every secret. cleanGeminiEnv() returns an
-// allowlisted subset that is sufficient for gemini to function — auth, locale,
-// terminal, proxy — and nothing else. Adding to the allowlist requires an
-// explicit reason in the diff.
+// The binary we spawn. agy 1.0+ is the canonical target. Exported for
+// callers (companion.mjs, stop-review-gate-hook.mjs) so they need not
+// hard-code the string in multiple places.
+export const CLI_BINARY = "agy";
+
+// Defense-in-depth: the spawned CLI binary inherits this Node process's
+// full environment by default, which inside Claude Code includes
+// ANTHROPIC_API_KEY, GITHUB_TOKEN, AWS_*, SSH_AUTH_SOCK, and anything else
+// the user has exported. A compromised `agy` (supply-chain attack or a
+// malicious dep) would exfiltrate every secret. cleanGeminiEnv() returns
+// an allowlisted subset that is sufficient for the CLI to function —
+// auth, locale, terminal, proxy — and nothing else. Adding to the
+// allowlist requires an explicit reason in the diff.
 const ALLOWED_ENV_KEYS = new Set([
   // Process basics
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD",
@@ -23,9 +34,12 @@ const ALLOWED_ENV_KEYS = new Set([
   "TERM", "COLORTERM", "TERM_PROGRAM", "NO_COLOR", "FORCE_COLOR",
   // Temp dirs
   "TMPDIR", "TMP", "TEMP",
-  // XDG base dirs (gemini stores state under these)
+  // XDG base dirs (CLI tools store state under these)
   "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
-  // Gemini / Google auth
+  // Google / Gemini auth. agy uses a system-keyring login by default,
+  // but these env vars stay in the allowlist as no-op pass-throughs for
+  // enterprise setups that still rely on them, and so the env-stripping
+  // itself does not regress when a user reverts to gemini-cli.
   "GEMINI_API_KEY", "GOOGLE_API_KEY",
   "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA",
   "GOOGLE_APPLICATION_CREDENTIALS",
@@ -34,10 +48,10 @@ const ALLOWED_ENV_KEYS = new Set([
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy",
   // Custom CA bundle for corporate TLS-intercepting proxies. Without this,
-  // Node TLS in the spawned `gemini` rejects the proxy's MITM certificate
+  // Node TLS in the spawned CLI would reject the proxy's MITM certificate
   // and authentication fails on otherwise-valid setups. NOT adding
   // NODE_OPTIONS — that one accepts `--require=path.js` and would let a
-  // hostile env inject arbitrary code into the gemini process.
+  // hostile env inject arbitrary code into the CLI process.
   "NODE_EXTRA_CA_CERTS"
 ]);
 // LC_* covers all locale category overrides (LC_NUMERIC, LC_TIME, etc.).
@@ -55,37 +69,32 @@ export function cleanGeminiEnv(parent = process.env) {
   return out;
 }
 
-// The strongest publicly available Gemini Pro model as of 2026-04. Pinning
-// the plugin to this id (rather than letting the CLI's rotating default
-// pick) keeps results consistent even if Google flips the default. Override
-// per-call with --model, or globally via GEMINI_PLUGIN_MODEL env var.
-export const DEFAULT_MODEL = "gemini-3.1-pro-preview";
+// Placeholder model identifier reported by /gemini:setup. agy 1.0 binds
+// the underlying model internally and does not accept --model, so this
+// string is informational only. Kept on the public API for back-compat
+// with existing tests and external dashboards that read it.
+export const DEFAULT_MODEL = "agy-default";
 
-// Fallback chain: tried in order if the default is unavailable for the
-// caller's account (rollout, region, quota). A previewing model in tier 1
-// may not be enabled for every account; tier 3 is the broadly-available
-// floor. Used by setup-time probing only, not by per-call invocations
-// (those still use the user's selected model and surface the error).
-export const MODEL_FALLBACK_CHAIN = [
-  "gemini-3.1-pro-preview",
-  "gemini-3-pro-preview",
-  "gemini-2.5-pro"
-];
+// Legacy fallback chain — retained as an empty list for back-compat with
+// callers/tests that read it. agy has no --model flag, so there is no
+// alternative to walk if the bundled model is unavailable.
+export const MODEL_FALLBACK_CHAIN = [];
 
-// Minimum @google/gemini-cli version we have actually validated. Older
-// versions may not support `--approval-mode plan` or our flag set.
-export const MIN_GEMINI_VERSION = "0.30.0";
+// Minimum agy version we have actually validated. The 1.0.0 floor matches
+// the public GA release on 2026-05-19; older internal previews do not
+// implement --add-dir, --print-timeout, or the stable -p semantics.
+export const MIN_GEMINI_VERSION = "1.0.0";
 
 // Precedence for model selection (highest wins):
 //   1. callerModel argument (per-call --model flag)
 //   2. GEMINI_PLUGIN_MODEL env var (global override)
-//   3. workspace config.activeModel (set by setup's fallback chain when the
-//      DEFAULT_MODEL is unavailable for this account)
+//   3. workspace config.activeModel (legacy — agy has no model selection)
 //   4. DEFAULT_MODEL
 //
-// The workspace-config tier closes the gap reported in the v0.5.0 review:
-// previously setup's fallback chain only reflected in setup's own report,
-// and per-call invocations would still try the unavailable DEFAULT_MODEL.
+// agy 1.0 does not accept --model, so the user override no longer reaches
+// the CLI. effectiveModel() is preserved so /gemini:setup can surface
+// which override (if any) the user has set — useful when debugging stale
+// environment, and to keep the API stable for downstream readers.
 export function effectiveModel(callerModel, cwd) {
   if (callerModel) return callerModel;
   if (process.env.GEMINI_PLUGIN_MODEL) return process.env.GEMINI_PLUGIN_MODEL;
@@ -97,7 +106,6 @@ export function effectiveModel(callerModel, cwd) {
       }
     } catch {}
   } else {
-    // No explicit cwd passed — peek at the current workspace's config.
     try {
       const cfg = readConfig(process.cwd());
       if (cfg && typeof cfg.activeModel === "string" && cfg.activeModel) {
@@ -108,8 +116,8 @@ export function effectiveModel(callerModel, cwd) {
   return DEFAULT_MODEL;
 }
 
-// Compare two semver-like strings ("0.39.1" vs "0.30.0"). Returns -1 / 0 / 1.
-// Tolerates trailing labels ("0.39.1-rc.2" → numeric core only).
+// Compare two semver-like strings ("1.0.0" vs "0.30.0"). Returns -1 / 0 / 1.
+// Tolerates trailing labels ("1.0.0-rc.2" → numeric core only).
 export function compareVersions(a, b) {
   const parse = s => String(s || "0.0.0").match(/(\d+)\.(\d+)\.(\d+)/) || [];
   const pa = parse(a), pb = parse(b);
@@ -139,12 +147,12 @@ export function which(cmd) {
 }
 
 export function geminiVersion() {
-  const r = spawnSync("gemini", ["--version"], { encoding: "utf8", env: cleanGeminiEnv() });
+  const r = spawnSync(CLI_BINARY, ["--version"], { encoding: "utf8", env: cleanGeminiEnv() });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
 export function classifyAuthBlob(blob) {
-  if (/GEMINI_API_KEY|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_GENAI_USE_GCA|set an Auth method/i.test(blob)) {
+  if (/GEMINI_API_KEY|GOOGLE_GENAI_USE_VERTEXAI|GOOGLE_GENAI_USE_GCA|set an Auth method|not signed in|sign[- ]?in required|please run.*agy.*install|authentication required/i.test(blob)) {
     return "no auth method configured";
   }
   if (/quota|RESOURCE_EXHAUSTED/i.test(blob)) return "quota exhausted";
@@ -157,56 +165,59 @@ export function detectAuthSource() {
   if (process.env.GEMINI_API_KEY) return "GEMINI_API_KEY env";
   if (process.env.GOOGLE_GENAI_USE_VERTEXAI) return "Vertex AI";
   if (process.env.GOOGLE_GENAI_USE_GCA) return "GCA";
-  return "settings.json (oauth)";
+  // agy's default. The CLI stores credentials in the system keyring after
+  // an interactive browser sign-in; nothing on disk to enumerate beyond
+  // that, so we report the source as a category rather than a path.
+  return "agy keyring (Google sign-in)";
 }
 
-export function authProbe(model) {
+// Probe whether the CLI is authenticated by issuing a tiny non-interactive
+// prompt. agy returns plain stdout (no JSON wrapper), so we look for the
+// expected sentinel directly. AUTH_PROBE_TIMEOUT_MS bounds Node's wait;
+// --print-timeout caps agy's own wait so a stuck network call gets cut off
+// from the CLI side too, instead of relying solely on Node's SIGTERM.
+export function authProbe(_model) {
   const r = spawnSync(
-    "gemini",
+    CLI_BINARY,
     [
       "-p", "Reply with exactly the word: OK",
-      "--skip-trust",
-      "--approval-mode", "plan",
-      "-o", "text",
-      "--model", model || effectiveModel()
+      "--print-timeout", "30s"
     ],
     { encoding: "utf8", timeout: AUTH_PROBE_TIMEOUT_MS, env: cleanGeminiEnv() }
   );
   const blob = (r.stdout || "") + "\n" + (r.stderr || "");
   if (r.status === 0 && /\bOK\b/i.test(r.stdout || "")) {
-    return { ok: true, detail: "responsive", model: model || effectiveModel() };
+    return { ok: true, detail: "responsive", model: DEFAULT_MODEL };
   }
   if (r.error?.code === "ETIMEDOUT") {
-    return { ok: false, detail: "auth probe timed out", model: model || effectiveModel() };
+    return { ok: false, detail: "auth probe timed out", model: DEFAULT_MODEL };
   }
   const why = classifyAuthBlob(blob);
-  return { ok: false, detail: why || "probe failed", raw: blob.slice(0, 400), model: model || effectiveModel() };
+  return { ok: false, detail: why || "probe failed", raw: blob.slice(0, 400), model: DEFAULT_MODEL };
 }
 
-// Try the configured model; on "model unavailable", walk the fallback chain.
-// Returns { ok, model, detail, fallbackUsed }. Only considers fallback when
-// the user has not pinned a specific model via --model or GEMINI_PLUGIN_MODEL —
-// honoring an explicit override is a stronger signal than the chain.
+// agy 1.0 has a single bundled model with no --model flag, so the model
+// fallback chain that the pre-v0.6 plugin walked is a no-op. The function
+// is preserved on the public API so callers (cmdSetup) need not branch on
+// version; it always returns the single-shot probe result with
+// fallbackUsed: null.
 export function probeWithFallback() {
-  const userPinned = !!process.env.GEMINI_PLUGIN_MODEL;
   const first = authProbe();
-  if (first.ok) return { ...first, fallbackUsed: null };
-  if (userPinned) return { ...first, fallbackUsed: null };
-  if (first.detail !== "model unavailable") return { ...first, fallbackUsed: null };
-  for (const candidate of MODEL_FALLBACK_CHAIN) {
-    if (candidate === first.model) continue;
-    const r = authProbe(candidate);
-    if (r.ok) return { ...r, fallbackUsed: candidate };
-  }
   return { ...first, fallbackUsed: null };
 }
 
+// Build the CLI flag tail appended after `-p <prompt>`. agy is far
+// simpler than gemini-cli: there is no --model, no -o text|json, no
+// --approval-mode, no --skip-trust. Only --dangerously-skip-permissions
+// (write mode) is a real flag knob from the plugin's perspective.
+//
+// The `model` and `jsonOutput` parameters are accepted for back-compat
+// with existing callers but currently produce no flags. The review
+// prompt itself instructs the model to emit JSON when `jsonOutput` is
+// set; companion.mjs's response parser handles fence stripping.
 export function geminiBaseArgs({ readOnly = true, model, jsonOutput = false } = {}) {
-  const args = [
-    "--skip-trust",
-    "--approval-mode", readOnly ? "plan" : "yolo",
-    "-o", jsonOutput ? "json" : "text",
-    "--model", effectiveModel(model)
-  ];
+  void model; void jsonOutput;
+  const args = [];
+  if (!readOnly) args.push("--dangerously-skip-permissions");
   return args;
 }

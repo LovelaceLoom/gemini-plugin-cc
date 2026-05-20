@@ -370,12 +370,12 @@ test("withConfigLock: reclaims a 0-byte / malformed lock after the stale window"
 });
 
 test("runJob: silent-failure diagnostic fires on non-zero exit with empty buffers", async () => {
-  // Issue #3 regression guard. Previously, a Gemini process that exited
+  // Issue #3 regression guard. Previously, an agy process that exited
   // non-zero without writing any stdout/stderr AND without matching
   // classifyAuthBlob left the user with zero diagnostic output — and a
-  // rescue parent would see "no output" with no clue why. The new branch
+  // rescue parent would see "no output" with no clue why. The branch
   // in runJob's close handler emits a structured marker pointing at
-  // /gemini:result. We exercise it by mocking gemini with a tiny shell
+  // /gemini:result. We exercise it by mocking agy with a tiny shell
   // script that exits 1 and writes nothing.
   const { spawnSync } = await import("node:child_process");
   const fsm = await import("node:fs");
@@ -385,10 +385,10 @@ test("runJob: silent-failure diagnostic fires on non-zero exit with empty buffer
   const here = path.dirname(url.fileURLToPath(import.meta.url));
   const companion = path.resolve(here, "../plugins/gemini/scripts/companion.mjs");
 
-  const fakeBinDir = fsm.mkdtempSync(path.join(os.tmpdir(), "gemini-fake-bin-"));
-  const fakeGemini = path.join(fakeBinDir, "gemini");
-  fsm.writeFileSync(fakeGemini, "#!/bin/sh\nexit 1\n");
-  fsm.chmodSync(fakeGemini, 0o755);
+  const fakeBinDir = fsm.mkdtempSync(path.join(os.tmpdir(), "agy-fake-bin-"));
+  const fakeAgy = path.join(fakeBinDir, "agy");
+  fsm.writeFileSync(fakeAgy, "#!/bin/sh\nexit 1\n");
+  fsm.chmodSync(fakeAgy, 0o755);
 
   const r = spawnSync(process.execPath, [companion, "task", "anything"], {
     encoding: "utf8",

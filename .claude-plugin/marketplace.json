@@ -5,17 +5,17 @@
   },
   "metadata": {
     "description": "Single-plugin marketplace publishing the gemini-plugin-cc Claude Code plugin.",
-    "version": "0.5.14"
+    "version": "0.6.0"
   },
   "plugins": [
     {
       "name": "gemini",
       "source": "./plugins/gemini",
-      "description": "Use Google's Gemini from Claude Code: ask, review, adversarial-review, long-form research via the rescue subagent. Wraps the local @google/gemini-cli with model pinning, env scrubbing, ANSI sanitization, and stop-time review gate.",
-      "version": "0.5.14",
+      "description": "Use Google's Antigravity CLI (`agy`) from Claude Code: ask, review, adversarial-review, long-form research via the rescue subagent. Wraps the local `agy` binary (1.0+, the successor to @google/gemini-cli) with env scrubbing, ANSI sanitization, --print-timeout coordination, and stop-time review gate.",
+      "version": "0.6.0",
       "author": { "name": "taibaran" },
       "category": "ai-assistance",
-      "tags": ["gemini", "code-review", "research", "rescue-agent"],
+      "tags": ["gemini", "antigravity", "agy", "code-review", "research", "rescue-agent"],
       "license": "Apache-2.0",
       "homepage": "https://github.com/taibaran/gemini-plugin-cc"
     }

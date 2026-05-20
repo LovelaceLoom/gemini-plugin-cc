@@ -1,23 +1,23 @@
 #!/usr/bin/env node
-// Stop-time review gate for Gemini Companion.
+// Stop-time review gate for the Antigravity CLI (`agy`) companion.
 //
 // Activated only when /gemini:setup --enable-review-gate has been run for
 // the workspace identified by the hook's `cwd` field. On Stop, it asks
-// Gemini whether the previous Claude turn actually shipped code changes
+// agy whether the previous Claude turn actually shipped code changes
 // and, if so, whether they should ship.
 //
 // Returns hook JSON in Claude Code's Stop-hook format:
 //   (no output / empty)              → allow stop (default)
 //   { "decision": "block", "reason": "..." } → block stop; reason shown to model
 //
-// Failure modes (gemini missing, auth missing, parse error, timeout) all
+// Failure modes (agy missing, auth missing, parse error, timeout) all
 // fall through as "allow" — the review gate is a soft suggestion gate, not
-// a CI blocker. A broken Gemini install must not strand the user.
+// a CI blocker. A broken agy install must not strand the user.
 
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { readConfig } from "./lib/state.mjs";
-import { which, classifyAuthBlob, geminiBaseArgs, cleanGeminiEnv } from "./lib/gemini.mjs";
+import { which, classifyAuthBlob, geminiBaseArgs, cleanGeminiEnv, CLI_BINARY } from "./lib/gemini.mjs";
 import { captureDiff } from "./lib/git.mjs";
 import { buildStopGatePrompt } from "./lib/prompts.mjs";
 import { parseVerdict } from "./lib/verdict.mjs";
@@ -25,9 +25,9 @@ import { terminateProcessTree } from "./lib/process.mjs";
 
 const HOOK_TIMEOUT_MS = 12 * 60 * 1000;
 
-// Strict mode: instead of fail-open on infrastructure errors (gemini missing,
+// Strict mode: instead of fail-open on infrastructure errors (agy missing,
 // auth failed, timeout, parse error), block the stop with an explanatory
-// reason. Off by default — fail-open is the right UX so a broken Gemini
+// reason. Off by default — fail-open is the right UX so a broken agy
 // install does not strand the user mid-session. Opt in by setting
 // GEMINI_REVIEW_GATE_STRICT=1 in the env (e.g. ~/.claude/settings.json env).
 const STRICT = process.env.GEMINI_REVIEW_GATE_STRICT === "1";
@@ -88,8 +88,8 @@ function main() {
   if (!cfg.reviewGateEnabled) {
     emitAllow();
   }
-  if (!which("gemini")) {
-    emitInfraFailure("gemini not installed — review gate skipped");
+  if (!which(CLI_BINARY)) {
+    emitInfraFailure("agy not installed — review gate skipped");
   }
 
   const claudeResponse = extractClaudeResponse(hookInput);
@@ -105,15 +105,15 @@ function main() {
   let errBuf = "";
   let timedOut = false;
 
-  // Hard cap on hook buffers. The verdict JSON is tiny — a runaway Gemini
+  // Hard cap on hook buffers. The verdict JSON is tiny — a runaway agy
   // process emitting GBs of output during the 12-min hook window would
   // otherwise OOM Node and kill the Stop hook entirely.
   const MAX_HOOK_BUF = 256 * 1024;
 
-  const proc = spawn("gemini", ["-p", prompt, ...geminiBaseArgs({ readOnly: true })], {
+  const proc = spawn(CLI_BINARY, ["-p", prompt, ...geminiBaseArgs({ readOnly: true })], {
     stdio: ["pipe", "pipe", "pipe"],
     // detached=true gives the child its own process group so we can SIGTERM
-    // it (and any descendants gemini spawned) via terminateProcessTree
+    // it (and any descendants agy spawned) via terminateProcessTree
     // without also killing this hook script. Without this flag, kill(-pid)
     // would target our own group and tear down the hook before it could
     // emit a verdict.
@@ -122,7 +122,7 @@ function main() {
     env: cleanGeminiEnv()
   });
 
-  // Without this, an EPIPE on stdin (gemini exits before reading the diff)
+  // Without this, an EPIPE on stdin (agy exits before reading the diff)
   // crashes the hook entirely. Same hardening as runJob in companion.mjs.
   proc.stdin.on("error", () => {});
 
@@ -164,18 +164,18 @@ function main() {
       emitInfraFailure(`review gate skipped (${why})`);
     }
     if (code !== 0) {
-      emitInfraFailure(`review gate skipped (gemini exit ${code})`);
+      emitInfraFailure(`review gate skipped (agy exit ${code})`);
     }
     // Parse the verdict as strict JSON, not as a free-form first line. This
     // closes a prompt-injection bypass where a malicious diff could ask
-    // Gemini to emit `ALLOW` / `BLOCK` directly. The model is now required
+    // agy to emit `ALLOW` / `BLOCK` directly. The model is now required
     // to produce a structured verdict JSON; anything else is "unparseable".
     const verdict = parseVerdict(outBuf);
     if (!verdict) {
       emitInfraFailure(`review gate verdict unparseable (raw: ${(outBuf || "").trim().slice(0, 80)})`);
     }
     if (verdict.decision === "block") {
-      emitBlock(`Gemini review gate blocked stop: ${verdict.reason || "(no reason supplied)"}`);
+      emitBlock(`agy review gate blocked stop: ${verdict.reason || "(no reason supplied)"}`);
     }
     emitAllow(verdict.reason || "review gate allowed");
   });

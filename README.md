@@ -4,15 +4,17 @@
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
 
-Run Google's Gemini from inside a Claude Code session. Get a second-opinion code review, an adversarial pass that *tries* to break the design, or delegate a long-form research task to Gemini's 1M-token window — all without leaving the editor.
+Run Google's Antigravity CLI (`agy`, the successor to Gemini CLI) from inside a Claude Code session. Get a second-opinion code review, an adversarial pass that *tries* to break the design, or delegate a long-form research task to the Gemini-family model behind agy — all without leaving the editor.
+
+**v0.6.0 migration note.** Google announced on 2026-05-19 that the consumer-tier `gemini` CLI sunsets on 2026-06-18; the new CLI is the Go-based `agy`. Versions ≥ v0.6.0 of this plugin spawn `agy`. Enterprise Gemini Code Assist Standard/Enterprise customers who need to stay on the old CLI should pin to v0.5.x.
 
 ## Why this exists
 
 Claude is good at the code in front of it. But the same model has the same blind spots: same training, same style, same assumptions. A second model with different training catches things the first one missed.
 
-Gemini also has a 1M-token context window, so handing it a whole subdirectory and asking *"what's the failure mode here?"* is a real workflow this plugin makes one slash command.
+agy is backed by a Gemini-family model with a 1M-token context window, so handing it a whole subdirectory and asking *"what's the failure mode here?"* is a real workflow this plugin makes one slash command.
 
-This project's own CHANGELOG records four review rounds where exactly that loop — Claude wrote, Gemini (and Codex) reviewed, real bugs were found — drove the code.
+This project's own CHANGELOG records review rounds where exactly that loop — Claude wrote, Gemini (and Codex) reviewed, real bugs were found — drove the code.
 
 ## Quick start
 
@@ -22,7 +24,7 @@ This project's own CHANGELOG records four review rounds where exactly that loop 
 /gemini:setup
 ```
 
-`/gemini:setup` walks you through installing the Gemini CLI (`@google/gemini-cli`) and authenticating. After it reports `✅ ready`, you can use any of the commands below.
+`/gemini:setup` checks for the `agy` binary and verifies authentication. If `agy` is missing, install it from `https://antigravity.google/cli/` (the official curl/PowerShell one-liner). After it reports `✅ ready`, you can use any of the commands below.
 
 > **Note on the install URL.** Use the full HTTPS URL above, not the shorter `<user>/<repo>` form. The shorter form defaults to SSH (`git@github.com:...`) and fails with `Host key verification failed` unless you've already added `github.com` to `~/.ssh/known_hosts`.
 
@@ -30,12 +32,12 @@ This project's own CHANGELOG records four review rounds where exactly that loop 
 
 | Slash command | What it does |
 |---|---|
-| `/gemini:setup` | Verify the local `gemini` binary, Node, npm, and authentication. Optionally bootstrap install via npm. |
-| `/gemini:ask <question>` | Ask Gemini a one-off question (read-only). |
+| `/gemini:setup` | Verify the local `agy` binary, Node, and authentication. |
+| `/gemini:ask <question>` | Ask agy a one-off question (read-only). |
 | `/gemini:review` | Review uncommitted changes (working-tree, staged, or branch diff). Foreground or background. |
-| `/gemini:adversarial-review` | Like `/gemini:review`, but Gemini is told to challenge the design and surface failure modes. |
-| `/gemini:rescue <task>` | Delegate investigation, debugging, or a substantial task to Gemini via the `gemini-rescue` subagent. |
-| `/gemini:status [job-id] [--all]` | List active and recent Gemini jobs in this workspace. |
+| `/gemini:adversarial-review` | Like `/gemini:review`, but agy is told to challenge the design and surface failure modes. |
+| `/gemini:rescue <task>` | Delegate investigation, debugging, or a substantial task to agy via the `gemini-rescue` subagent. |
+| `/gemini:status [job-id] [--all]` | List active and recent agy jobs in this workspace. |
 | `/gemini:result [job-id]` | Show the stored output of a finished job. |
 | `/gemini:cancel [job-id]` | Cancel an active background job. |
 | `/gemini:purge [--older-than 30d]` | Delete recorded job metadata + log files from disk. |
@@ -68,24 +70,25 @@ contains `.claude-plugin/plugin.json`, not the repo root.
 
 ## Requirements
 
-- macOS or Linux
-- Node.js 20+ and npm (matches CI matrix; `package.json` declares `engines.node`)
-- Gemini CLI: `npm install -g @google/gemini-cli`
-- Authentication, choose one:
-  - Run `!gemini` once and complete the Google OAuth flow
-  - Set `GEMINI_API_KEY` (free key from https://aistudio.google.com/app/apikey)
+- macOS or Linux (Windows: agy ships a PowerShell installer, but the plugin's
+  process-tree teardown uses POSIX signals and has not been tested on Win32)
+- Node.js 20+ (matches CI matrix; `package.json` declares `engines.node`).
+  npm is no longer required at runtime — only for local development.
+- Antigravity CLI 1.0+: install from `https://antigravity.google/cli/` using
+  the official one-liner installer
+- Authentication: run `!agy` once and complete the Google sign-in flow in the
+  browser. agy stores credentials in the OS keyring. `GEMINI_API_KEY`
+  (from https://aistudio.google.com/app/apikey) is honored as a fallback for
+  enterprise setups that still rely on it.
 
 ## Model
 
-By default the plugin pins every Gemini invocation to `gemini-3.1-pro-preview`
-(the strongest Pro tier as of 2026-04). Override precedence (highest wins):
-
-1. `--model <id>` per call: `/gemini:ask --model gemini-2.5-pro <question>`
-2. `GEMINI_PLUGIN_MODEL=<id>` env var (set in `~/.claude/settings.json` under `env`)
-3. Workspace `config.activeModel` (set automatically by `/gemini:setup` when the default is unavailable for your account, via a fallback chain)
-4. `DEFAULT_MODEL` constant in `plugins/gemini/scripts/lib/gemini.mjs`
-
-`/gemini:setup` reports the currently active model and where it came from.
+agy 1.0 binds its underlying Gemini-family model internally — there is no
+`--model` flag to override. `/gemini:setup` reports the active model id
+reported by agy (and any user override from `GEMINI_PLUGIN_MODEL` or
+workspace `config.activeModel`), but those overrides are informational only
+in v0.6.0; they no longer reach the CLI. Plug-in maintainers may drop the
+override surface in a future release.
 
 ## Timeouts
 
@@ -108,16 +111,16 @@ doesn't silently wrap to ~1ms.
 
 ## Privacy & security
 
-This plugin runs Gemini against your local code. Be deliberate about what you
-send and where it goes.
+This plugin runs `agy` against your local code. Be deliberate about what
+you send and where it goes.
 
 ### What gets sent to Google
 
 - `/gemini:ask` — your literal question text.
 - `/gemini:review` and `/gemini:adversarial-review` — the local `git diff`
   (working-tree / staged / branch — depending on `--scope`), capped at 4 MB.
-  Whatever is in that diff is what Gemini sees.
-- `/gemini:rescue` and `/gemini:task` — your prompt text. Gemini may also
+  Whatever is in that diff is what agy (and Google's model behind it) sees.
+- `/gemini:rescue` and `/gemini:task` — your prompt text. agy may also
   read files in the workspace itself (it has its own file-tools); the plugin
   does not pre-load files for it.
 - The stop-review-gate hook (when enabled) — the working-tree diff plus a
@@ -126,8 +129,8 @@ send and where it goes.
 ### What stays local
 
 - `${CLAUDE_PLUGIN_DATA}/state/<workspace>/jobs/<id>.{stdout,stderr}.log` —
-  full Gemini output for every backgrounded job. These files contain whatever
-  Gemini said back, which can include excerpts of your code. Use
+  full agy output for every backgrounded job. These files contain whatever
+  agy said back, which can include excerpts of your code. Use
   `/gemini:purge` to delete them; `/gemini:purge --older-than 30d` to delete
   only old ones.
 - `${CLAUDE_PLUGIN_DATA}/state/<workspace>/jobs/<id>.json` — job metadata
@@ -137,39 +140,40 @@ send and where it goes.
 
 ### Environment scrubbing
 
-The spawned `gemini` process receives an **allowlisted** subset of the
-parent environment, not the full env. The allowlist covers `PATH`, `HOME`,
-locale, terminal, temp/XDG dirs, Gemini/Google auth vars, proxy settings,
-and `NODE_EXTRA_CA_CERTS` (for corporate TLS-intercepting proxies).
-Everything else — `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `OPENAI_API_KEY`,
-`AWS_*`, `SSH_AUTH_SOCK`, `NODE_OPTIONS`, npm internals — is dropped. If
-`@google/gemini-cli` (or any of its deps) is ever compromised, the blast
-radius is limited to what gemini actually needs.
+The spawned `agy` process receives an **allowlisted** subset of the parent
+environment, not the full env. The allowlist covers `PATH`, `HOME`, locale,
+terminal, temp/XDG dirs, Gemini/Google auth vars, proxy settings, and
+`NODE_EXTRA_CA_CERTS` (for corporate TLS-intercepting proxies). Everything
+else — `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`, `OPENAI_API_KEY`, `AWS_*`,
+`SSH_AUTH_SOCK`, `NODE_OPTIONS`, npm internals — is dropped. If `agy` (or
+any future supply-chain attack against its install path) is ever
+compromised, the blast radius is limited to what agy actually needs.
 
 ### Write mode
 
-`--write` (only on `/gemini:rescue` / `task`) runs Gemini in
-`--approval-mode yolo` — it can modify files in this workspace without
-per-action confirmation. The plugin **refuses** `--write` unless
-`GEMINI_PLUGIN_ALLOW_WRITE=1` is set in the environment. Set it
-intentionally, ideally per-workspace via `~/.claude/settings.json`'s `env`
-field, only in trees where you accept that an agent can edit files.
+`--write` (only on `/gemini:rescue` / `task`) passes
+`--dangerously-skip-permissions` to agy — agy can then modify files and
+run shell commands in this workspace without per-action confirmation.
+The plugin **refuses** `--write` unless `GEMINI_PLUGIN_ALLOW_WRITE=1`
+is set in the environment. Set it intentionally, ideally per-workspace
+via `~/.claude/settings.json`'s `env` field, only in trees where you
+accept that an agent can edit files.
 
 ### Stop-review-gate strict mode
 
-By default the stop hook **fails open** on infrastructure errors (gemini
-missing, auth failed, timeout, parse error) so a broken Gemini install does
-not strand your session. To make those failures **block** stop instead, set
-`GEMINI_REVIEW_GATE_STRICT=1` in the env. Useful for environments where
-"the gate could not run" should be treated as "do not stop yet."
+By default the stop hook **fails open** on infrastructure errors (agy
+missing, auth failed, timeout, parse error) so a broken agy install does
+not strand your session. To make those failures **block** stop instead,
+set `GEMINI_REVIEW_GATE_STRICT=1` in the env. Useful for environments
+where "the gate could not run" should be treated as "do not stop yet."
 
 The stop-hook timeout uses `terminateProcessTree` (SIGTERM the process
-group, escalate to SIGKILL after 2 s) so a Gemini child that ignores
+group, escalate to SIGKILL after 2 s) so an agy child that ignores
 SIGTERM doesn't strand the hook.
 
 ### Terminal-output sanitization
 
-Gemini's stdout is piped through a sanitizer that strips ANSI/OSC escape
+agy's stdout is piped through a sanitizer that strips ANSI/OSC escape
 sequences (cursor moves, OSC title bars, OSC 52 clipboard writes) and
 dangerous C0 control bytes before reaching your terminal. The sanitizer is
 stream-aware — escape sequences split across chunk boundaries are held back
@@ -208,12 +212,13 @@ All slash commands invoke
 (`~/.claude/plugins/<plugin-id>/`), so the path stays consistent across
 local-dev and installed setups. The companion handles:
 
-- subprocess management of the `gemini` CLI
+- subprocess management of the `agy` CLI
 - diff capture (working-tree / staged / branch)
 - review prompt construction (standard vs adversarial)
 - background job tracking under `${CLAUDE_PLUGIN_DATA}/state/<workspace>/jobs/`
 - auth-failure classification with actionable hints
-- timeout management (SIGTERM → SIGKILL escalation)
+- timeout management (Node-side SIGTERM → SIGKILL escalation; agy-side
+  `--print-timeout` complement)
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run tests locally and the
 quick rules for adding a slash command, and [SECURITY.md](SECURITY.md) for

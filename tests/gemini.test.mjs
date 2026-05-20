@@ -6,8 +6,10 @@ import {
   compareVersions,
   checkMinVersion,
   effectiveModel,
+  geminiBaseArgs,
   DEFAULT_MODEL,
-  MIN_GEMINI_VERSION
+  MIN_GEMINI_VERSION,
+  CLI_BINARY
 } from "../plugins/gemini/scripts/lib/gemini.mjs";
 
 test("cleanGeminiEnv: drops Anthropic / GitHub / OpenAI / AWS / SSH secrets", () => {
@@ -115,14 +117,20 @@ test("compareVersions", () => {
   assert.equal(compareVersions("0.39.1-rc.2", "0.39.1"), 0); // pre-release stripped
 });
 
-test("checkMinVersion: ok for current Gemini CLI shape", () => {
-  const r = checkMinVersion("0.39.1");
+test("checkMinVersion: ok for current agy CLI shape", () => {
+  const r = checkMinVersion("1.0.0");
   assert.equal(r.ok, true);
-  assert.equal(r.current, "0.39.1");
+  assert.equal(r.current, "1.0.0");
 });
 
-test("checkMinVersion: fails clearly for old version", () => {
-  const r = checkMinVersion("0.20.0");
+test("checkMinVersion: ok for newer agy", () => {
+  const r = checkMinVersion("1.2.3");
+  assert.equal(r.ok, true);
+  assert.equal(r.current, "1.2.3");
+});
+
+test("checkMinVersion: fails clearly for old gemini-cli version (pre-agy)", () => {
+  const r = checkMinVersion("0.39.1");
   assert.equal(r.ok, false);
   assert.match(r.reason, /< required/);
 });
@@ -164,4 +172,27 @@ test("effectiveModel: honors caller arg, then env, then workspace config, then d
 
 test("MIN_GEMINI_VERSION is sane", () => {
   assert.match(MIN_GEMINI_VERSION, /^\d+\.\d+\.\d+$/);
+});
+
+test("CLI_BINARY is exported and points at agy", () => {
+  assert.equal(CLI_BINARY, "agy");
+});
+
+test("geminiBaseArgs: read-only produces empty arg list (agy has no flag knobs to set)", () => {
+  const args = geminiBaseArgs({ readOnly: true });
+  assert.deepEqual(args, []);
+});
+
+test("geminiBaseArgs: write mode emits --dangerously-skip-permissions only", () => {
+  const args = geminiBaseArgs({ readOnly: false });
+  assert.deepEqual(args, ["--dangerously-skip-permissions"]);
+});
+
+test("geminiBaseArgs: model/jsonOutput parameters are accepted but emit no flags (back-compat)", () => {
+  // agy 1.0 has no --model and no -o json; these legacy params are
+  // accepted by the function for back-compat with existing callers but
+  // intentionally produce zero flags. The prompt-level JSON instruction
+  // in buildReviewPrompt handles the jsonOutput case instead.
+  const args = geminiBaseArgs({ readOnly: true, model: "gemini-3.1-pro-preview", jsonOutput: true });
+  assert.deepEqual(args, []);
 });
