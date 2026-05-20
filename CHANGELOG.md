@@ -73,6 +73,49 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-6 hardening (same v0.6.0, fifth aggregate-review pass)
+
+Round-5 introduced 3 new findings, all flagged by all 3 reviewers in
+round-6. All closed.
+
+- **`detectAgyPrintTimeout` regex anchored to end-of-string** (3/3
+  critical). Round-5's `/Error:\s*timed out waiting for response/i`
+  was unanchored — a user asking about timeouts, or the model echoing
+  the sentinel mid-output (e.g. when reviewing this very codebase),
+  would have been mis-classified as timed-out and the real answer
+  discarded. New regex anchors to `(?:^|\n)...$` (case-insensitive,
+  multiline) so the sentinel must be the trailing line. Existing
+  tests updated to assert the anchored contract, including the
+  realistic false-positive scenarios all 3 reviewers raised.
+
+- **`_scanLastBalancedJson` advances by ONE on parse failure**
+  (Gemini #2). Round-5's `pos = end + 1` on parse failure skipped past
+  the entire outer braced block, missing any nested valid JSON inside
+  (e.g. `const result = { data: {"decision":"allow"} };` — the outer
+  block is JS, not JSON; the inner object is the verdict). Round-6
+  advances by ONE so the scanner dives in. The 256-attempt cap still
+  bounds adversarial input. New regression test pins the nested case.
+
+- **Auth probe surfaces `agy print timeout` distinctly** (Codex P3 +
+  Gemini #5). When agy's --print-timeout fires during `/gemini:setup`,
+  agy exits 0 with the sentinel on stdout. Round-5's authProbe fell
+  through to "probe failed" with a misleading "re-authenticate" hint.
+  Round-6 calls `detectAgyPrintTimeout(r.stdout)` before the auth-blob
+  classifier and returns "agy print timeout fired during probe" so the
+  user can investigate the upstream issue instead of re-running OAuth.
+
+- **Explicit `return` after `emitAllow` / `emitBlock` in the stop-hook
+  close handler** (Grok confused). The functions already
+  `process.exit(0)`, so there was no real fall-through bug, but the
+  static control flow was hard to read — Grok flagged it as a
+  critical "fall-through" risk. Explicit `return` makes the intent
+  obvious to readers and would catch a future refactor that drops the
+  process.exit.
+
+Test count: 133 (was 132). +1 net test (nested-JSON case). The two
+`detectAgyPrintTimeout` tests were rewritten with more assertions to
+cover the anchored regex contract.
+
 ### Round-5 hardening (same v0.6.0, fourth aggregate-review pass)
 
 Round-4 closed Codex's prior P1/P2 (--print-timeout propagation, scan

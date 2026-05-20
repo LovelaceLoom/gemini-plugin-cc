@@ -186,8 +186,10 @@ function main() {
     if (verdict) {
       if (verdict.decision === "block") {
         emitBlock(`agy review gate blocked stop: ${verdict.reason || "(no reason supplied)"}`);
+        return;  // defensive: emitBlock process.exit()s, but the explicit return makes the control flow obvious to readers (and would catch a future refactor that drops the exit).
       }
       emitAllow(verdict.reason || "review gate allowed");
+      return;  // same defensive return after emitAllow.
     }
     // No parseable verdict — fall back to error classification. Order
     // matters here too: exit-code is the most specific signal, then

@@ -256,23 +256,35 @@ test("agyPrintTimeoutDuration: unbounded (0/negative/NaN) returns '24h'", () => 
   assert.equal(agyPrintTimeoutDuration(undefined), "24h");
 });
 
-test("detectAgyPrintTimeout: matches agy's exact sentinel string (v0.6.0 round-5)", () => {
+test("detectAgyPrintTimeout: matches agy's exact sentinel as a trailing line (v0.6.0 round-6 anchored)", () => {
   // Round-4 Codex P2: agy emits "Error: timed out waiting for response"
-  // on stdout with exit code 0 when --print-timeout fires. Without this
-  // detection the close handler misclassifies the run as "completed".
+  // on stdout with exit code 0 when --print-timeout fires.
+  // Round-6 (all 3 reviewers): the regex must be anchored to end-of-
+  // string so a user asking about timeouts or the model echoing the
+  // sentinel mid-output doesn't false-positive.
   assert.equal(detectAgyPrintTimeout("Error: timed out waiting for response"), true);
-  assert.equal(detectAgyPrintTimeout("some prose\nError: timed out waiting for response\nmore prose"), true);
+  // Trailing newline / whitespace OK.
+  assert.equal(detectAgyPrintTimeout("Error: timed out waiting for response\n"), true);
+  assert.equal(detectAgyPrintTimeout("Error: timed out waiting for response   "), true);
+  // Preceded by prose then the sentinel on its own line at the end.
+  assert.equal(detectAgyPrintTimeout("agy was thinking...\nError: timed out waiting for response"), true);
   // Case-insensitive (be defensive against future agy text-style changes).
   assert.equal(detectAgyPrintTimeout("ERROR: TIMED OUT WAITING FOR RESPONSE"), true);
   // Tolerate extra whitespace in the colon-space gap.
   assert.equal(detectAgyPrintTimeout("Error:  timed out waiting for response"), true);
 });
 
-test("detectAgyPrintTimeout: does NOT match legitimate prompts containing 'timed out'", () => {
-  // Don't false-positive on a user's own prompt about timeouts being
-  // echoed back, or model commentary that happens to use the phrase.
+test("detectAgyPrintTimeout: does NOT match the sentinel embedded mid-output (round-6 false-positive guard)", () => {
+  // All 3 round-5 reviewers flagged this: a user reviewing this very
+  // codebase, asking about agy's timeout behavior, or just receiving
+  // a model that quotes the sentinel string would have been mis-
+  // classified as "timed-out" by the round-5 unanchored regex. Round-6
+  // anchors the regex to end-of-string so trailing prose disqualifies.
+  assert.equal(detectAgyPrintTimeout("Error: timed out waiting for response\nbut here is the real answer: 42"), false);
   assert.equal(detectAgyPrintTimeout("Tell me about request timeouts"), false);
   assert.equal(detectAgyPrintTimeout("The server timed out yesterday"), false);
+  // Not at line start (mid-word match).
+  assert.equal(detectAgyPrintTimeout("some-Error: timed out waiting for response"), false);
   assert.equal(detectAgyPrintTimeout(""), false);
   assert.equal(detectAgyPrintTimeout(null), false);
   assert.equal(detectAgyPrintTimeout(undefined), false);

@@ -170,6 +170,17 @@ test("extractJsonObject: stray unmatched { does not abort scan (round-4 regressi
   assert.deepEqual(r, { decision: "block", reason: "clean" });
 });
 
+test("extractJsonObject: finds nested JSON inside a non-JSON outer braced block (round-6 Gemini)", () => {
+  // Gemini round-5: if a model emits a JS-like outer block whose braces
+  // aren't valid JSON but whose interior contains valid JSON, the
+  // round-5 scanner skipped past the WHOLE block (pos = end + 1) on
+  // parse failure, missing the nested verdict. Round-6 advances by ONE
+  // on parse failure so the scanner can dive in.
+  const raw = "const result = { data: {\"decision\":\"allow\",\"reason\":\"nested ok\"} };";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { decision: "allow", reason: "nested ok" });
+});
+
 test("extractJsonObject: multiple objects INSIDE one winning ```json fence — LAST in fence wins (round-5 Grok)", () => {
   // Round-4 Grok finding: my code used _tryParseFirstBalanced on the
   // winning fence's content, so a single fence containing draft + final

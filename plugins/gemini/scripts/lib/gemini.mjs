@@ -223,6 +223,16 @@ export function authProbe(_model) {
   if (r.error?.code === "ETIMEDOUT") {
     return { ok: false, detail: "auth probe timed out", model: DEFAULT_MODEL };
   }
+  // Inner-cap fired: agy's --print-timeout (25s) triggered before Node's
+  // 35s spawnSync timeout. agy exits 0 with the sentinel on stdout, so
+  // status === 0 + no "OK" sentinel falls through to "probe failed" with
+  // a misleading "re-authenticate" hint to the user. Round-5 reviewers
+  // (Codex P3 + Gemini #5) flagged this gap. Surface as "agy print
+  // timeout fired during probe" — the user is more likely to need to
+  // retry / check upstream than to re-auth.
+  if (detectAgyPrintTimeout(r.stdout || "")) {
+    return { ok: false, detail: "agy print timeout fired during probe", model: DEFAULT_MODEL };
+  }
   const why = classifyAuthBlob(blob);
   return { ok: false, detail: why || "probe failed", raw: blob.slice(0, 400), model: DEFAULT_MODEL };
 }
@@ -315,7 +325,16 @@ export function agyPrintTimeoutDuration(companionTimeoutMs) {
 // flagged the mis-classification. Caller (cmdAsk, runJob, stop-hook)
 // invokes this from the close handler when its own Node timer never
 // fired but exit code is 0.
-const AGY_PRINT_TIMEOUT_SENTINEL = /Error:\s*timed out waiting for response/i;
+//
+// Anchored to start-of-line + end-of-string (round-5 review feedback:
+// all 3 reviewers flagged the prior unanchored regex as a false-
+// positive risk — a user asking about timeouts, or the model quoting
+// the sentinel while reviewing this very codebase, would wrongly
+// trigger the timeout path). agy emits the sentinel as a complete
+// trailing line on stdout, so we require it to appear on its own
+// line (start with newline or string start) and reach end-of-buffer
+// (allowing only trailing whitespace).
+const AGY_PRINT_TIMEOUT_SENTINEL = /(?:^|\n)Error:\s*timed out waiting for response\s*$/i;
 export function detectAgyPrintTimeout(stdoutBuf) {
   return AGY_PRINT_TIMEOUT_SENTINEL.test(stdoutBuf || "");
 }

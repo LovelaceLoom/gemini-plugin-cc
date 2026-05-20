@@ -56,11 +56,21 @@ function _scanLastBalancedJson(s) {
     }
     try {
       result = JSON.parse(s.slice(start, end + 1));
+      // Successful parse: advance past the whole block. The "last wins"
+      // rule still applies on subsequent iterations.
+      pos = end + 1;
     } catch {
-      // Not valid JSON at this position (JS object literal with unquoted
-      // keys, a string containing braces, etc). Skip and keep scanning.
+      // Parse failed at this position. This can happen for two reasons:
+      // (a) the outer braces are a JS object literal with unquoted keys
+      //     (e.g. `{ a: 1 }`) and the REAL JSON is nested inside
+      //     (e.g. `const result = { data: {"decision":"allow"} };`).
+      // (b) the braces enclose a markdown snippet or other non-JSON text.
+      // Advance by ONE position rather than past the whole block so the
+      // scanner can dive into the outer braces and find any nested
+      // JSON. Gemini round-5 finding: round-4's `pos = end + 1` skipped
+      // legitimate nested verdicts.
+      pos = start + 1;
     }
-    pos = end + 1;
   }
   return result;
 }
