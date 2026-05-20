@@ -170,6 +170,32 @@ test("extractJsonObject: stray unmatched { does not abort scan (round-4 regressi
   assert.deepEqual(r, { decision: "block", reason: "clean" });
 });
 
+test("extractJsonObject: top-level JSON wins over a ```json fence inside one of its string values (round-8 Codex P1)", () => {
+  // Realistic case for /gemini:review --json: the model returns the
+  // outer review JSON, and the `findings[0].suggestion` field contains
+  // an example ```json fence as text. The round-7 extractor matched
+  // the inner fence first and parsed the example, returning corrupted
+  // output. Round-8 tries JSON.parse on the whole trimmed stdout
+  // before falling through to the fence/scan strategies.
+  const raw = '{"verdict":"approve","summary":"clean","findings":[{"suggestion":"Consider returning ```json {\\"key\\":\\"value\\"} ```"}],"next_steps":[]}';
+  const r = extractJsonObject(raw);
+  assert.equal(r.verdict, "approve");
+  assert.equal(r.summary, "clean");
+  assert.equal(r.findings[0].suggestion, "Consider returning ```json {\"key\":\"value\"} ```");
+});
+
+test("extractJsonObject: 300 matched balanced JSON blocks before verdict still finds it (round-8 Gemini Important)", () => {
+  // Gemini round-7 #1: SCAN_MAX_ATTEMPTS=256 was counting matched
+  // blocks too, prematurely aborting on legitimate outputs with many
+  // matched blocks (e.g., a diff context that quotes many objects).
+  // Round-8 only counts UNMATCHED braces — the actual O(n²) vector —
+  // so 300+ matched blocks before the verdict is fine.
+  const matched = '{"draft":true}'.repeat(300);  // 300 valid JSON objects in sequence
+  const raw = matched + '{"decision":"block","reason":"final"}';
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { decision: "block", reason: "final" });
+});
+
 test("extractJsonObject: 300-byte preamble before verdict JSON still finds it (round-7 Grok+Gemini)", () => {
   // Round-6 broke this by making the parse-failure path advance by 1 byte
   // — 256 outer attempts covered only the first 256 bytes of input.

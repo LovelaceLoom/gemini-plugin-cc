@@ -73,6 +73,53 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-8 hardening (same v0.6.0, seventh aggregate-review pass)
+
+Round-7: 1 of 3 reviewers APPROVED (Grok "ready to merge"), the other
+2 found 1 Important / 1 P1 each. Round-8 closes them and tidies the
+remaining cosmetics.
+
+- **`SCAN_MAX_ATTEMPTS` counts ONLY unmatched braces** (Gemini #1
+  Important). Round-7's cap was incremented unconditionally per `{`,
+  so a legitimate model output with 300+ matched JSON blocks before
+  the real verdict would prematurely abort. The actual O(n²) vector
+  lives only in the UNMATCHED-brace branch (scan-to-end then
+  advance 1 byte); matched blocks are O(n) per level. New regression
+  test pins 300-matched-blocks-then-verdict.
+
+- **Strict whole-string `JSON.parse` precedes fence extraction**
+  (Codex P1). If the model returned valid top-level JSON whose
+  string-valued fields contained an embedded ```json fence (e.g.,
+  a findings[0].suggestion field that says "Consider returning
+  ```json {...}```"), the round-7 extractor matched the inner
+  fence first and parsed the example, corrupting the output.
+  Round-8 adds a strategy-0 path that tries `JSON.parse(trimmed)`
+  first and only falls through to fence/scan on failure. Cheap O(n)
+  parse; no behavior change for prose-wrapped input. New regression
+  test pins the embedded-fence-in-field case.
+
+- **Defensive `return` after `emitInfraFailure("review gate timed
+  out")`** (Gemini #2 nit). Matches the style of the other terminal
+  branches (`emitAllow`, `emitBlock`) which already had explicit
+  returns from round-6.
+
+- **"Gemini" → "agy" in stop-hook strict-mode message** (Grok
+  cosmetic). Minor wording inconsistency from the round-1 sweep —
+  the strict-mode emitBlock string still said "Gemini review gate
+  (strict)" while the other paths said "agy".
+
+Deferred to v0.6.1 (acknowledged in reviews but not blocking):
+- Schema-aware first-vs-last preference in parseVerdict (Codex
+  round-7 P2 — current last-wins is correct for "model thinking
+  aloud → final" but wrong for "verdict → commentary"; bounded
+  impact because parseVerdict's schema filter already rejects
+  non-verdict objects).
+- Dead `if (probe.fallbackUsed)` block in cmdSetup (Grok round-7
+  low — pure cleanup, no behavior impact since
+  probeWithFallback always returns `fallbackUsed: null` in v0.6).
+
+Test count: 137 (was 135). +2 net tests.
+
 ### Round-7 hardening (same v0.6.0, sixth aggregate-review pass)
 
 Round-6 closed 4 prior findings but introduced 2 new criticals that

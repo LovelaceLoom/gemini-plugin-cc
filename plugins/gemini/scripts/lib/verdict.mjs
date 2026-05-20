@@ -67,13 +67,19 @@ function _scanLastBalancedJson(s, depth = 0) {
   if (depth >= SCAN_MAX_DEPTH) return null;
   let result = null;
   let pos = 0;
-  let attempts = 0;
-  while (pos < s.length && attempts < SCAN_MAX_ATTEMPTS) {
+  let unmatchedAttempts = 0;
+  // SCAN_MAX_ATTEMPTS bounds the O(n²) vector that lives only in the
+  // UNMATCHED-brace branch (each iteration scans-to-end for a `}` that
+  // never comes, then advances by 1 byte). Matched blocks advance by
+  // their full length so they're O(n) overall — counting them against
+  // the cap would prematurely abort on legitimate outputs with many
+  // matched blocks before the verdict. Gemini round-7 #1.
+  while (pos < s.length && unmatchedAttempts < SCAN_MAX_ATTEMPTS) {
     const start = s.indexOf("{", pos);
     if (start < 0) break;
-    attempts++;
     const end = findBalancedJsonEnd(s, start);
     if (end < 0) {
+      unmatchedAttempts++;
       pos = start + 1;
       continue;
     }
@@ -114,6 +120,19 @@ function _scanLastBalancedJson(s, depth = 0) {
 export function extractJsonObject(raw) {
   if (!raw) return null;
   const trimmed = String(raw).trim();
+
+  // Strategy 0 (round-8): try parsing the whole trimmed string as JSON
+  // directly. agy commonly returns just the JSON object with no prose
+  // wrapper when the prompt is explicit. This must come BEFORE the fence
+  // strategy because a top-level JSON whose string-valued fields contain
+  // a markdown ```json snippet (e.g., a "reason" field that says
+  // "consider returning ```json {...}```") would otherwise get its inner
+  // fence matched first and parsed instead of the outer object — flagged
+  // by Codex round-7 P1. Cheap O(n) JSON.parse; on failure we fall
+  // through to the fence/scan strategies that handle prose-wrapped input.
+  if (trimmed.startsWith("{")) {
+    try { return JSON.parse(trimmed); } catch {}
+  }
 
   // Strategy 1: explicit ```json fences. If multiple exist, the LAST one
   // wins — models that emit intermediate thinking JSON before their final

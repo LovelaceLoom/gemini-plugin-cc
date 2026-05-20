@@ -49,7 +49,7 @@ function emitBlock(reason) {
 // instead of allowing through. Used by every fallback path that previously
 // called emitAllow on a non-no-diff failure.
 function emitInfraFailure(reason) {
-  if (STRICT) emitBlock(`Gemini review gate (strict): ${reason}`);
+  if (STRICT) emitBlock(`agy review gate (strict): ${reason}`);
   else emitAllow(reason);
 }
 
@@ -181,6 +181,7 @@ function main() {
     }
     if (timedOut) {
       emitInfraFailure("review gate timed out");
+      return;  // defensive: emitInfraFailure process.exit()s, but matches the style of the other terminal branches.
     }
     // Verdict-first ordering. parseVerdict is strict (closed JSON shape +
     // decision in {"allow","block"}), so a successful parse is unambiguous
