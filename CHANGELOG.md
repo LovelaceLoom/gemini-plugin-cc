@@ -73,6 +73,58 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-9 hardening — convergence (same v0.6.0, eighth aggregate-review pass)
+
+Round-8 trajectory: 0 critical, 0 high across all 3 reviewers. Round-9
+closes Gemini Important + Grok Medium and tidies the rest. Codex's two
+P2s (re-opens of acknowledged deferrals + a theoretical matched-block
+DoS concern) are accepted as v0.6.1 follow-ups — the 8MB review cap
+and SCAN_MAX_DEPTH=8 already bound the practical worst case.
+
+- **Quota-exhausted distinct UX in cmdSetup** (Gemini Important). A
+  user whose agy reports `quota exhausted` was previously told to
+  re-authenticate — re-running OAuth doesn't help. Round-9 adds a
+  dedicated branch with a hint pointing at the AI Studio / Vertex AI
+  quota dashboard.
+
+- **Stop-gate hoist diff capture before binary check** (Grok Medium).
+  In STRICT mode, a Stop hook on a turn that produced no diff was
+  emitting a block ("agy review gate (strict): agy not installed")
+  because `which(CLI_BINARY)` ran first. The no-diff fast-path is
+  meant to silent-allow regardless of whether agy is installed —
+  captureDiff is local (git only) and doesn't need agy. Reordered so
+  the diff check runs first; the binary check only fires when there
+  ARE code changes to review.
+
+- **`extractFirstJsonObject` marked `@deprecated`** (Gemini nit). The
+  back-compat alias preserves the name `First` even though semantics
+  are last-wins since round-3. Removal scheduled for v0.7.0.
+
+- **Model override label generalized** (Gemini nit). Was "via
+  GEMINI_PLUGIN_MODEL"; now "user override, informational only — agy
+  1.0 binds its own model and ignores --model". The override branch
+  is reachable via either env var OR workspace config.activeModel,
+  so the env-specific label was misleading.
+
+### Accepted as v0.6.1 follow-ups (documented, not done)
+- **Codex P2:** schema-aware first-vs-last in parseVerdict. Current
+  last-wins is correct for "model thinking aloud → final verdict";
+  schema filter already rejects non-verdict objects so impact is
+  bounded.
+- **Codex P2:** matched-block JSON.parse DoS theoretical concern.
+  8MB review cap + SCAN_MAX_DEPTH=8 + JSON.parse's fast-fail-on-
+  non-JSON together bound practical worst case to linear in input.
+- **Grok low:** dead `if (probe.fallbackUsed)` block in cmdSetup
+  (pure cleanup, no behavior impact).
+- **Grok low:** module-scoped `_modelWarningEmitted` (not a bug,
+  but could be a closure if the function is ever invoked from
+  multiple places per process).
+
+Test count unchanged: 137. No new test regressions; the round-9
+fixes don't introduce new control-flow paths that need pinning
+(quota UX is one new branch; ordering fix preserves existing
+behavior for the dominant code-change path).
+
 ### Round-8 hardening (same v0.6.0, seventh aggregate-review pass)
 
 Round-7: 1 of 3 reviewers APPROVED (Grok "ready to merge"), the other

@@ -166,6 +166,7 @@ export function extractJsonObject(raw) {
 // emitted a "thinking" JSON snippet before its real answer had the wrong
 // object picked). Old name is kept exported so older importers don't
 // break mid-migration; new callers should use extractJsonObject.
+// @deprecated Removal scheduled for v0.7.0 — name lies about behavior.
 export const extractFirstJsonObject = extractJsonObject;
 
 // Extract the JSON object from Gemini's output and validate it has our

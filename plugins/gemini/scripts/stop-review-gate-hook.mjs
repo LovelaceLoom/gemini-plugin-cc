@@ -88,15 +88,24 @@ function main() {
   if (!cfg.reviewGateEnabled) {
     emitAllow();
   }
-  if (!which(CLI_BINARY)) {
-    emitInfraFailure("agy not installed — review gate skipped");
-  }
 
+  // Round-9 Grok Medium: hoist diff capture BEFORE the binary check.
+  // captureDiff is local (git only) — no agy needed — and the no-diff
+  // case must always silent-allow regardless of whether agy is
+  // installed. Pre-round-9 ordering ran `which(CLI_BINARY)` first, so
+  // STRICT mode on a turn with no diff would emit a block ("agy review
+  // gate (strict): agy not installed") instead of the intended silent
+  // allow. The whole point of the no-diff fast-path is to never invoke
+  // the model at all.
   const claudeResponse = extractClaudeResponse(hookInput);
-
   const diffResult = captureDiff({ scope: "auto", cwd });
   if (!diffResult.diff || !diffResult.diff.trim()) {
     emitAllow("no code changes detected in last turn");
+  }
+
+  // Binary check only runs when there ARE code changes to review.
+  if (!which(CLI_BINARY)) {
+    emitInfraFailure("agy not installed — review gate skipped");
   }
 
   const prompt = buildStopGatePrompt({ claudeResponse });

@@ -162,6 +162,14 @@ function cmdSetup({ flags }) {
         result.nextSteps.push(
           `agy reports the bundled model is unavailable for this account. Run \`agy update\` or sign in to an account with access.`
         );
+      } else if (probe.detail === "quota exhausted") {
+        // Round-9 Gemini Important: distinct hint for quota cases.
+        // Re-running OAuth doesn't help when the API quota is exhausted —
+        // user needs to check the AI Studio / Vertex AI dashboard or
+        // wait for the quota window to reset.
+        result.nextSteps.push(
+          "agy reports quota exhausted for this account. Check your usage at https://aistudio.google.com/app/usage (or the Vertex AI quota dashboard for GCP-backed accounts). Re-authenticating will not help — wait for the quota window to reset, raise the limit, or switch to an account with available capacity."
+        );
       } else if (probe.detail === "agy print timeout fired during probe" || probe.detail === "auth probe timed out") {
         // Round-7 fix: cmdSetup must consume the timeout detail distinctly,
         // not fall through to the generic "re-authenticate" hint. Gemini +
@@ -196,7 +204,7 @@ function cmdSetup({ flags }) {
     console.log(`npm:          ${result.npm.available ? result.npm.detail : "missing"}`);
     console.log(`agy:          ${result.gemini.detail}`);
     console.log(`Auth:         ${result.auth.available ? "✅ working" : "❌ " + result.auth.detail}${result.auth.source ? ` (${result.auth.source})` : ""}`);
-    console.log(`Model:        ${result.model.active}${result.model.override ? "  (via GEMINI_PLUGIN_MODEL, informational only — agy binds its own model)" : "  (agy default)"}`);
+    console.log(`Model:        ${result.model.active}${result.model.override ? "  (user override, informational only — agy 1.0 binds its own model and ignores --model)" : "  (agy default)"}`);
     console.log(`Review gate:  ${result.reviewGateEnabled ? "enabled" : "disabled"}`);
     if (result.nextSteps.length) {
       console.log("\nNext steps:");
