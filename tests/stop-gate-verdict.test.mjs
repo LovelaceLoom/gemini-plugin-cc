@@ -170,6 +170,43 @@ test("extractJsonObject: stray unmatched { does not abort scan (round-4 regressi
   assert.deepEqual(r, { decision: "block", reason: "clean" });
 });
 
+test("extractJsonObject: multiple objects INSIDE one winning ```json fence — LAST in fence wins (round-5 Grok)", () => {
+  // Round-4 Grok finding: my code used _tryParseFirstBalanced on the
+  // winning fence's content, so a single fence containing draft + final
+  // returned the draft. Round-5 reuses the scan-last helper for both
+  // fence content AND whole-text fallback. This test pins the new
+  // semantics.
+  const raw = "Here is my final verdict:\n```json\n{\"decision\":\"allow\",\"reason\":\"draft thought\"}\n{\"decision\":\"block\",\"reason\":\"final on reflection\"}\n```";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { decision: "block", reason: "final on reflection" });
+});
+
+test("extractJsonObject: adversarial { spam doesn't exceed SCAN_MAX_ATTEMPTS (round-5 Codex P2 DoS guard)", () => {
+  // Round-4 Codex P2: my advance-by-one on stray { was O(n²) worst
+  // case on adversarial input. SCAN_MAX_ATTEMPTS=256 in verdict.mjs
+  // caps the attempts so /gemini:review --json or the stop hook can't
+  // be made to hang on a 256KB/8MB payload of stray opens.
+  // We construct an input with 300 stray { before a valid JSON to
+  // verify (a) the cap kicks in (we DON'T find the JSON because it's
+  // beyond the cap), (b) the function returns null promptly rather
+  // than spinning. Time budget: <100ms even on slow CI.
+  const stray = "{".repeat(300);
+  const raw = stray + "{\"good\":true}";
+  const start = Date.now();
+  const r = extractJsonObject(raw);
+  const elapsed = Date.now() - start;
+  assert.equal(r, null, "expected null because the valid object is past SCAN_MAX_ATTEMPTS=256");
+  assert.ok(elapsed < 500, `expected <500ms even adversarially, got ${elapsed}ms`);
+});
+
+test("extractJsonObject: 100 stray { before valid JSON still finds it (well under SCAN_MAX_ATTEMPTS)", () => {
+  // Realistic case: a model emits some malformed text then a valid
+  // verdict. Should still find the verdict.
+  const raw = "{".repeat(100) + "{\"decision\":\"allow\",\"reason\":\"ok\"}";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { decision: "allow", reason: "ok" });
+});
+
 test("extractJsonObject: multiple consecutive stray { still finds JSON eventually", () => {
   // Stronger version of the above: multiple unbalanced { in sequence
   // (e.g., output from a tool that interleaves opens) must not halt

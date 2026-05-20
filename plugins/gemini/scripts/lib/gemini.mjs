@@ -63,12 +63,27 @@ const ALLOWED_ENV_KEYS = new Set([
   // Proxy (corporate networks)
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy",
-  // Custom CA bundle for corporate TLS-intercepting proxies. Without this,
-  // Node TLS in the spawned CLI would reject the proxy's MITM certificate
-  // and authentication fails on otherwise-valid setups. NOT adding
-  // NODE_OPTIONS — that one accepts `--require=path.js` and would let a
-  // hostile env inject arbitrary code into the CLI process.
-  "NODE_EXTRA_CA_CERTS"
+  // Custom CA bundle for corporate TLS-intercepting proxies.
+  //   - `SSL_CERT_FILE` / `SSL_CERT_DIR` — Go's crypto/tls (used by agy)
+  //     consults these for the root trust store. Without them, agy fails
+  //     TLS handshakes against any host going through a MITM corporate
+  //     proxy with a custom CA. Added in v0.6.0 round-5 after both Codex
+  //     and Gemini flagged that the round-1 allowlist still only had the
+  //     Node variable from the gemini-cli era.
+  //   - `NODE_EXTRA_CA_CERTS` — kept for callers who run this plugin in
+  //     environments where the spawned process tree still includes Node
+  //     (e.g. a future Node-wrapper helper). Harmless to pass to agy.
+  // NOT adding NODE_OPTIONS — that one accepts `--require=path.js` and
+  // would let a hostile env inject arbitrary code into the CLI process.
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+  // Linux keyring access. agy stores credentials in the OS keyring;
+  // on Linux desktops the Secret Service API is reached via D-Bus, and
+  // libsecret / gnome-keyring / kwallet need DBUS_SESSION_BUS_ADDRESS
+  // exported by the user's session. Stripping it makes `agy` report
+  // "secret service not available" / "authentication required" even
+  // when the user has completed sign-in. Flagged by Gemini round-4 as
+  // a Linux-only blocker. Harmless on macOS (no D-Bus).
+  "DBUS_SESSION_BUS_ADDRESS"
 ]);
 // LC_* covers all locale category overrides (LC_NUMERIC, LC_TIME, etc.).
 const ALLOWED_PREFIXES = ["LC_"];
@@ -270,6 +285,16 @@ const PRINT_TIMEOUT_STAGGER_SEC = 5;
 // a Go duration string for agy. For unbounded jobs we pass "24h" — agy
 // has no documented "no timeout" mode, so this is the practical ceiling.
 // Round-3 reviewer (Codex P1) flagged the silent 5m cap.
+//
+// Stagger contract: for user timeouts ≥ 65s the returned duration is
+// `companion_secs - 5`, so agy fires ~5s before Node and can
+// self-terminate gracefully before SIGTERM escalation. For shorter
+// inputs (the floor case below) the stagger collapses — Node's timer
+// fires first, terminateProcessTree owns cleanup. Either way the
+// detectAgyPrintTimeout sentinel in companion.mjs/stop-hook converts
+// agy's "exit 0 + 'Error: timed out'" output back into our
+// EXIT_TIMEOUT 124 + timeout-diagnostic contract, so the observability
+// is correct regardless of which timer fires first.
 export function agyPrintTimeoutDuration(companionTimeoutMs) {
   if (!Number.isFinite(companionTimeoutMs) || companionTimeoutMs <= 0) {
     return "24h";
@@ -279,4 +304,18 @@ export function agyPrintTimeoutDuration(companionTimeoutMs) {
   // surfaces via "ask timed out after Xms" / EXIT_TIMEOUT.
   const secs = Math.max(60, Math.floor(companionTimeoutMs / 1000) - PRINT_TIMEOUT_STAGGER_SEC);
   return `${secs}s`;
+}
+
+// agy's --print-timeout fires with exit code 0 and "Error: timed out
+// waiting for response" on stdout (verified empirically against
+// agy 1.0.0). Without detection the close handler would mis-classify
+// the run as "completed" rather than "timed-out", and the user would
+// see a vague success-with-error-text instead of our normal timeout
+// diagnostic + EXIT_TIMEOUT 124 path. Round-4 reviewer (Codex P2)
+// flagged the mis-classification. Caller (cmdAsk, runJob, stop-hook)
+// invokes this from the close handler when its own Node timer never
+// fired but exit code is 0.
+const AGY_PRINT_TIMEOUT_SENTINEL = /Error:\s*timed out waiting for response/i;
+export function detectAgyPrintTimeout(stdoutBuf) {
+  return AGY_PRINT_TIMEOUT_SENTINEL.test(stdoutBuf || "");
 }

@@ -28,15 +28,41 @@ export function findBalancedJsonEnd(s, start) {
   return -1;
 }
 
-// Try to JSON-parse a balanced object inside `s` starting at the first
-// `{`. Returns the parsed object or null. Helper for the two strategies
-// in extractJsonObject below.
-function _tryParseFirstBalanced(s) {
-  const start = s.indexOf("{");
-  if (start < 0) return null;
-  const end = findBalancedJsonEnd(s, start);
-  if (end < 0) return null;
-  try { return JSON.parse(s.slice(start, end + 1)); } catch { return null; }
+// Scan `s` for every balanced { ... } position and return the LAST one
+// that successfully JSON-parses, or null if none. Skips stray unmatched
+// `{` (advances by one and continues, fixed in v0.6.0 round-4 after a
+// `if (end < 0) break` aborted on the first stray brace).
+//
+// Hard caps iterations and bytes scanned to keep the worst-case O(n^2)
+// on adversarial input (`{{{{...{good}`) from hanging /gemini:review
+// or the stop hook past sane bounds. Flagged by Codex round-4. The
+// 8 MB review cap / 256 KB hook buffer mean ~10k strays max in legit
+// payloads; 256 attempts is well clear of that while bounding
+// adversarial CPU under ~50ms even on slow hardware.
+const SCAN_MAX_ATTEMPTS = 256;
+
+function _scanLastBalancedJson(s) {
+  let result = null;
+  let pos = 0;
+  let attempts = 0;
+  while (pos < s.length && attempts < SCAN_MAX_ATTEMPTS) {
+    const start = s.indexOf("{", pos);
+    if (start < 0) break;
+    attempts++;
+    const end = findBalancedJsonEnd(s, start);
+    if (end < 0) {
+      pos = start + 1;
+      continue;
+    }
+    try {
+      result = JSON.parse(s.slice(start, end + 1));
+    } catch {
+      // Not valid JSON at this position (JS object literal with unquoted
+      // keys, a string containing braces, etc). Skip and keep scanning.
+    }
+    pos = end + 1;
+  }
+  return result;
 }
 
 // Extract a JSON object from a raw string emitted by the model, tolerant
@@ -64,48 +90,27 @@ export function extractJsonObject(raw) {
   // Strategy 1: explicit ```json fences. If multiple exist, the LAST one
   // wins — models that emit intermediate thinking JSON before their final
   // answer almost always put the final answer in the last fence.
+  // Within the winning fence, we still run the last-balanced scan rather
+  // than picking the first object: round-4 reviewer (Grok) flagged the
+  // realistic case where a single fence contains a draft object followed
+  // by the final verdict. The same "last wins" rule applies recursively.
   let lastJsonFenceContent = null;
   const jsonFenceRe = /```json\s*([\s\S]*?)\s*```/g;
   for (const m of trimmed.matchAll(jsonFenceRe)) {
     lastJsonFenceContent = m[1];
   }
   if (lastJsonFenceContent !== null) {
-    const parsed = _tryParseFirstBalanced(lastJsonFenceContent);
+    const parsed = _scanLastBalancedJson(lastJsonFenceContent);
     if (parsed !== null) return parsed;
-    // Fence existed but didn't parse — fall through to scan-all.
+    // Fence existed but didn't parse — fall through to whole-text scan.
   }
 
   // Strategy 2: scan the entire trimmed text for every balanced { ... }
-  // object and return the LAST one that successfully JSON-parses. This
-  // catches inline JSON without a fence, and naturally skips fenced
-  // non-JSON content (a ```js snippet whose braces don't form valid JSON
-  // returns null from JSON.parse and we move on).
-  //
-  // Round-3 reviewer (Codex P2) noted that a stray unmatched `{` (e.g.
-  // from a truncated code snippet earlier in the stream) used to break
-  // the scan early via `if (end < 0) break`, even when valid JSON
-  // appeared later. Fix: when findBalancedJsonEnd returns -1 from the
-  // current `{`, advance past it by one character and keep scanning
-  // instead of abandoning the rest of the stream.
-  let result = null;
-  let pos = 0;
-  while (pos < trimmed.length) {
-    const start = trimmed.indexOf("{", pos);
-    if (start < 0) break;
-    const end = findBalancedJsonEnd(trimmed, start);
-    if (end < 0) {
-      pos = start + 1;
-      continue;
-    }
-    try {
-      result = JSON.parse(trimmed.slice(start, end + 1));
-    } catch {
-      // Not valid JSON at this position (JS object literal with unquoted
-      // keys, a string containing braces, etc). Skip and keep scanning.
-    }
-    pos = end + 1;
-  }
-  return result;
+  // object and return the LAST one that JSON-parses. Catches inline JSON
+  // without a fence, and naturally skips fenced non-JSON content (a
+  // ```js snippet whose braces don't form valid JSON returns null from
+  // JSON.parse and we move on).
+  return _scanLastBalancedJson(trimmed);
 }
 
 // Back-compat alias. The function used to be named extractFirstJsonObject

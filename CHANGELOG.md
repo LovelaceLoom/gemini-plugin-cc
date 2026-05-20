@@ -73,6 +73,54 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-5 hardening (same v0.6.0, fourth aggregate-review pass)
+
+Round-4 closed Codex's prior P1/P2 (--print-timeout propagation, scan
+past stray `{`). Round-5 closes the remaining cross-reviewer findings.
+
+- **Go TLS + Linux keyring env vars** (Codex P2 + Gemini critical).
+  agy is a Go binary; Go's crypto/tls reads `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` for the root trust store. `NODE_EXTRA_CA_CERTS` is
+  Node-only and does not help corporate users behind TLS-intercepting
+  proxies. On Linux desktops, agy's keyring access (libsecret) requires
+  `DBUS_SESSION_BUS_ADDRESS` to reach the Secret Service API.
+  All three added to `cleanGeminiEnv` allowlist. 2 new tests pin the
+  contract.
+
+- **agy --print-timeout exit observability** (Codex P2). agy exits 0
+  with `Error: timed out waiting for response` on stdout when its
+  inner cap fires. The close handler in `cmdAsk`/`runJob`/stop-hook
+  would otherwise classify this as "completed" — user sees
+  success-with-error-text instead of our normal timeout diagnostic
+  + EXIT_TIMEOUT 124. New helper `detectAgyPrintTimeout(stdoutBuf)`
+  in `lib/gemini.mjs`. All three close handlers retroactively label
+  the run as `timed-out` when the sentinel appears with code 0 and
+  Node's timer hasn't fired. 2 new tests cover the sentinel match
+  and false-positive guards.
+
+- **Multiple objects within a single winning ```json fence — last
+  wins** (Grok critical). Round-3's `extractJsonObject` picked the
+  FIRST balanced object inside the winning fence; a fence containing
+  a draft followed by a final verdict returned the draft. Round-5
+  factors the `_scanLastBalancedJson` helper out and reuses it for
+  both fence content AND whole-text fallback — the "last wins" rule
+  now holds recursively. 1 new test.
+
+- **Quadratic-scan DoS cap** (Codex P2). My round-4 advance-by-one
+  on stray `{` was O(n²) on adversarial input like `{{{{...{good}`.
+  Hard cap `SCAN_MAX_ATTEMPTS = 256` bounds the worst case to ~50ms
+  on 8 MB / 256 KB buffers. 2 new tests cover the cap (300 strays →
+  null in <500ms) and the realistic 100-stray case (still finds the
+  valid object).
+
+- **`NODE_EXTRA_CA_CERTS` comment updated**. The round-1 comment
+  still talked about "Node TLS" even though the spawned binary is now
+  Go. New comment explains why we keep both NODE_EXTRA_CA_CERTS (for
+  any Node wrapper helpers we might add later) and SSL_CERT_FILE /
+  SSL_CERT_DIR (the Go equivalents agy actually consumes).
+
+Test count: 132 (was 125). +7 tests covering the 5 fixes above.
+
 ### Round-4 hardening (same v0.6.0, third aggregate-review pass)
 
 Round-3 left two findings still open from Codex. Gemini APPROVED in

@@ -17,7 +17,7 @@
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { readConfig } from "./lib/state.mjs";
-import { which, classifyAuthBlob, geminiBaseArgs, cleanGeminiEnv, CLI_BINARY, agyPrintTimeoutDuration } from "./lib/gemini.mjs";
+import { which, classifyAuthBlob, geminiBaseArgs, cleanGeminiEnv, CLI_BINARY, agyPrintTimeoutDuration, detectAgyPrintTimeout } from "./lib/gemini.mjs";
 import { captureDiff } from "./lib/git.mjs";
 import { buildStopGatePrompt } from "./lib/prompts.mjs";
 import { parseVerdict } from "./lib/verdict.mjs";
@@ -159,6 +159,15 @@ function main() {
     clearTimeout(timer);
     if (killPromise) {
       await killPromise;
+    }
+    // Inner-timer detection: agy's --print-timeout may fire before our
+    // 12-minute Node timer. agy exits 0 with "Error: timed out..." on
+    // stdout, which would otherwise be parsed as a (missing) verdict and
+    // fail-open. Route through the same emitInfraFailure path as the
+    // Node-timer case so STRICT mode blocks consistently. Round-4
+    // Codex P2 finding.
+    if (!timedOut && code === 0 && detectAgyPrintTimeout(outBuf)) {
+      timedOut = true;
     }
     if (timedOut) {
       emitInfraFailure("review gate timed out");

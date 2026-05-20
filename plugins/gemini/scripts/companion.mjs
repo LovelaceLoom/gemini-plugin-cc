@@ -20,7 +20,7 @@ import {
   which, geminiVersion, classifyAuthBlob,
   detectAuthSource, geminiBaseArgs, effectiveModel, DEFAULT_MODEL,
   cleanGeminiEnv, probeWithFallback, checkMinVersion, MIN_GEMINI_VERSION,
-  MODEL_FALLBACK_CHAIN, CLI_BINARY, agyPrintTimeoutDuration
+  MODEL_FALLBACK_CHAIN, CLI_BINARY, agyPrintTimeoutDuration, detectAgyPrintTimeout
 } from "./lib/gemini.mjs";
 import { buildReviewPrompt } from "./lib/prompts.mjs";
 import { renderJobTable, renderJobDetails, fmtTime, TerminalSanitizer, sanitizeForTerminal } from "./lib/render.mjs";
@@ -273,7 +273,7 @@ async function cmdAsk({ flags, positional }) {
     proc.on("close", async code => {
       if (timer) clearTimeout(timer);
       // Await the kill sequence so the inner SIGKILL has a chance to fire
-      // before process.exit cancels it. Without this await, a Gemini child
+      // before process.exit cancels it. Without this await, an agy child
       // that ignores SIGTERM (or a same-process-group descendant that the
       // leader spawned) would survive past `ask` returning. The 2 s wait
       // is acceptable latency for the guaranteed cleanup — the v0.5.9
@@ -282,9 +282,20 @@ async function cmdAsk({ flags, positional }) {
       if (killPromise) await killPromise;
       const tail = sanitizer.flush();
       if (tail) process.stdout.write(tail);
+      // Inner-timer fired but Node-timer didn't: agy's own --print-timeout
+      // hit before Node's timer reached the user-set deadline. agy exits
+      // 0 with "Error: timed out waiting for response" on stdout, so the
+      // close handler would otherwise misclassify the run as "completed".
+      // Detect the sentinel and convert to our timeout contract. Round-4
+      // Codex P2 finding.
+      if (!timedOut && code === 0 && detectAgyPrintTimeout(outBuf)) {
+        timedOut = true;
+        process.stderr.write(`\n[gemini-plugin] ask timed out via agy --print-timeout (inner cap fired before companion timer). Re-run with --timeout 0 to disable.\n`);
+      }
       if (timedOut) {
         if (errBuf) process.stderr.write(sanitizeForTerminal(errBuf));
-        // Message already emitted from the timer callback; just exit.
+        // Message already emitted from the timer callback or the inner-
+        // timeout detection above; just exit.
         resolve();
         process.exit(EXIT_TIMEOUT);
       }
@@ -408,10 +419,23 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
         if (tail) process.stdout.write(tail);
       }
 
+      // Inner-timer detection: agy's own --print-timeout may have fired
+      // before Node's timer (when companion timeout is short OR when agy
+      // happens to honor its inner cap faster than the OS schedules our
+      // setTimeout). agy exits 0 with "Error: timed out waiting for
+      // response" on stdout — without detection that gets classified as
+      // "completed" with success exit. Round-4 Codex P2.
+      if (!timedOut && code === 0 && detectAgyPrintTimeout(outBuf)) {
+        timedOut = true;
+        meta.status = "timed-out";
+        meta.ended_at = new Date().toISOString();
+        try { writeJobMeta(meta.id, meta); } catch {}
+      }
+
       // killJob (cmdCancel) and the timeout timer both write a sticky status
       // BEFORE this close fires, so re-read meta from disk to avoid
       // race-overwriting "cancelled" or "timed-out" with "failed" when
-      // a SIGTERM'd Gemini exits non-zero.
+      // a SIGTERM'd agy exits non-zero.
       const current = readJobMeta(meta.id) || meta;
       if (current.status === "cancelled" || current.status === "timed-out") {
         current.exit_code = code;

@@ -8,6 +8,7 @@ import {
   effectiveModel,
   geminiBaseArgs,
   agyPrintTimeoutDuration,
+  detectAgyPrintTimeout,
   DEFAULT_MODEL,
   MIN_GEMINI_VERSION,
   CLI_BINARY
@@ -69,6 +70,32 @@ test("cleanGeminiEnv: keeps NODE_EXTRA_CA_CERTS but drops NODE_OPTIONS", () => {
   const cleaned = cleanGeminiEnv(fake);
   assert.equal(cleaned.NODE_EXTRA_CA_CERTS, "/etc/ssl/corp-ca-bundle.crt");
   assert.equal("NODE_OPTIONS" in cleaned, false);
+});
+
+test("cleanGeminiEnv: keeps SSL_CERT_FILE + SSL_CERT_DIR (Go TLS) and DBUS_SESSION_BUS_ADDRESS (Linux keyring) — v0.6.0 round-5", () => {
+  // Round-4 reviewer findings (Codex + Gemini): agy is a Go binary, so
+  // Go's crypto/tls reads SSL_CERT_FILE / SSL_CERT_DIR for the root
+  // trust store (NODE_EXTRA_CA_CERTS does NOT help). On Linux desktops,
+  // agy's keyring access (libsecret) requires DBUS_SESSION_BUS_ADDRESS
+  // to reach the Secret Service API; stripping it broke auth even
+  // post-sign-in.
+  const fake = {
+    PATH: "/u",
+    SSL_CERT_FILE: "/etc/ssl/corp/cabundle.crt",
+    SSL_CERT_DIR: "/etc/ssl/corp/certs",
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus"
+  };
+  const cleaned = cleanGeminiEnv(fake);
+  assert.equal(cleaned.SSL_CERT_FILE, "/etc/ssl/corp/cabundle.crt");
+  assert.equal(cleaned.SSL_CERT_DIR, "/etc/ssl/corp/certs");
+  assert.equal(cleaned.DBUS_SESSION_BUS_ADDRESS, "unix:path=/run/user/1000/bus");
+});
+
+test("cleanGeminiEnv: keeps AGY_CLI_DISABLE_AUTO_UPDATE for locked-down workstations", () => {
+  // Codex round-2 concrete finding. Without this var on the allowlist,
+  // a managed Mac / air-gapped CI agy hangs on background update checks.
+  const cleaned = cleanGeminiEnv({ PATH: "/u", AGY_CLI_DISABLE_AUTO_UPDATE: "1" });
+  assert.equal(cleaned.AGY_CLI_DISABLE_AUTO_UPDATE, "1");
 });
 
 test("cleanGeminiEnv: drops random unknown vars", () => {
@@ -227,6 +254,28 @@ test("agyPrintTimeoutDuration: unbounded (0/negative/NaN) returns '24h'", () => 
   assert.equal(agyPrintTimeoutDuration(-1), "24h");
   assert.equal(agyPrintTimeoutDuration(NaN), "24h");
   assert.equal(agyPrintTimeoutDuration(undefined), "24h");
+});
+
+test("detectAgyPrintTimeout: matches agy's exact sentinel string (v0.6.0 round-5)", () => {
+  // Round-4 Codex P2: agy emits "Error: timed out waiting for response"
+  // on stdout with exit code 0 when --print-timeout fires. Without this
+  // detection the close handler misclassifies the run as "completed".
+  assert.equal(detectAgyPrintTimeout("Error: timed out waiting for response"), true);
+  assert.equal(detectAgyPrintTimeout("some prose\nError: timed out waiting for response\nmore prose"), true);
+  // Case-insensitive (be defensive against future agy text-style changes).
+  assert.equal(detectAgyPrintTimeout("ERROR: TIMED OUT WAITING FOR RESPONSE"), true);
+  // Tolerate extra whitespace in the colon-space gap.
+  assert.equal(detectAgyPrintTimeout("Error:  timed out waiting for response"), true);
+});
+
+test("detectAgyPrintTimeout: does NOT match legitimate prompts containing 'timed out'", () => {
+  // Don't false-positive on a user's own prompt about timeouts being
+  // echoed back, or model commentary that happens to use the phrase.
+  assert.equal(detectAgyPrintTimeout("Tell me about request timeouts"), false);
+  assert.equal(detectAgyPrintTimeout("The server timed out yesterday"), false);
+  assert.equal(detectAgyPrintTimeout(""), false);
+  assert.equal(detectAgyPrintTimeout(null), false);
+  assert.equal(detectAgyPrintTimeout(undefined), false);
 });
 
 test("agyPrintTimeoutDuration: clamps to 60s minimum (typo guard)", () => {
