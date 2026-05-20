@@ -29,19 +29,42 @@ export function findBalancedJsonEnd(s, start) {
 }
 
 // Scan `s` for every balanced { ... } position and return the LAST one
-// that successfully JSON-parses, or null if none. Skips stray unmatched
-// `{` (advances by one and continues, fixed in v0.6.0 round-4 after a
-// `if (end < 0) break` aborted on the first stray brace).
+// that successfully JSON-parses, or null if none.
 //
-// Hard caps iterations and bytes scanned to keep the worst-case O(n^2)
-// on adversarial input (`{{{{...{good}`) from hanging /gemini:review
-// or the stop hook past sane bounds. Flagged by Codex round-4. The
-// 8 MB review cap / 256 KB hook buffer mean ~10k strays max in legit
-// payloads; 256 attempts is well clear of that while bounding
-// adversarial CPU under ~50ms even on slow hardware.
+// Two budgets bound the worst case:
+//   - SCAN_MAX_ATTEMPTS — top-level balanced-block tries. Each
+//     iteration advances past the whole block (the round-7 invariant:
+//     restoring round-5's `pos = end + 1` after a successful parse OR
+//     failed parse, so 256 attempts cover ~256 blocks of any size).
+//   - SCAN_MAX_DEPTH — recursive descent into a failed outer block
+//     to find nested JSON (e.g. `const result = { data: {"x":1} }` —
+//     outer braces aren't valid JSON, inner are). The recursion is
+//     budget-limited per level by the same SCAN_MAX_ATTEMPTS and
+//     bounded vertically by SCAN_MAX_DEPTH = 8. Combined cost is
+//     SCAN_MAX_ATTEMPTS^SCAN_MAX_DEPTH worst-case parse attempts,
+//     each on a strictly-smaller substring; the per-level
+//     SCAN_MAX_ATTEMPTS cap dominates in practice.
+//
+// Round history:
+//   - round-4: introduced `pos = start + 1` on stray `{` (no balanced
+//     close). Correct, no DoS exposure.
+//   - round-5: hard cap SCAN_MAX_ATTEMPTS = 256 against adversarial
+//     `{` spam.
+//   - round-6: changed `pos = end + 1` to `pos = start + 1` on parse
+//     failure so the scanner could dive into JS-like wrappers
+//     (`{ data: {"x":1} }`). That broke the SCAN_MAX_ATTEMPTS budget:
+//     each failed attempt advanced 1 byte instead of ~block-size,
+//     so 256 attempts covered at most 256 bytes — any JSON past that
+//     was silently dropped. All 3 reviewers flagged in round-6.
+//   - round-7: split the concerns. Outer loop restores
+//     skip-whole-block (one attempt per balanced block, fast). On
+//     parse failure we recurse INTO the block to find nested JSON.
+//     Depth-limited so adversarial nesting can't spin forever.
 const SCAN_MAX_ATTEMPTS = 256;
+const SCAN_MAX_DEPTH = 8;
 
-function _scanLastBalancedJson(s) {
+function _scanLastBalancedJson(s, depth = 0) {
+  if (depth >= SCAN_MAX_DEPTH) return null;
   let result = null;
   let pos = 0;
   let attempts = 0;
@@ -56,21 +79,16 @@ function _scanLastBalancedJson(s) {
     }
     try {
       result = JSON.parse(s.slice(start, end + 1));
-      // Successful parse: advance past the whole block. The "last wins"
-      // rule still applies on subsequent iterations.
-      pos = end + 1;
     } catch {
-      // Parse failed at this position. This can happen for two reasons:
-      // (a) the outer braces are a JS object literal with unquoted keys
-      //     (e.g. `{ a: 1 }`) and the REAL JSON is nested inside
-      //     (e.g. `const result = { data: {"decision":"allow"} };`).
-      // (b) the braces enclose a markdown snippet or other non-JSON text.
-      // Advance by ONE position rather than past the whole block so the
-      // scanner can dive into the outer braces and find any nested
-      // JSON. Gemini round-5 finding: round-4's `pos = end + 1` skipped
-      // legitimate nested verdicts.
-      pos = start + 1;
+      // Outer parse failed. The block's interior may still contain
+      // valid JSON (Gemini round-5 finding: a JS-like outer wrapper
+      // around a real verdict). Recurse into the interior (exclusive
+      // of the outer braces). Depth-bounded so adversarial nesting
+      // can't unbound the work. Per-level attempts cap is preserved.
+      const inner = _scanLastBalancedJson(s.slice(start + 1, end), depth + 1);
+      if (inner !== null) result = inner;
     }
+    pos = end + 1;
   }
   return result;
 }

@@ -102,6 +102,7 @@ function main() {
   const prompt = buildStopGatePrompt({ claudeResponse });
 
   let outBuf = "";
+  let outTail = "";   // rolling last N bytes for sentinel detection on streams >MAX_HOOK_BUF
   let errBuf = "";
   let timedOut = false;
 
@@ -109,6 +110,11 @@ function main() {
   // process emitting GBs of output during the 12-min hook window would
   // otherwise OOM Node and kill the Stop hook entirely.
   const MAX_HOOK_BUF = 256 * 1024;
+  // Rolling tail buffer (last N bytes) — used by detectAgyPrintTimeout.
+  // Decoupled from MAX_HOOK_BUF so the timeout sentinel is detected even
+  // when agy streams >256KB before its trailing "Error: timed out..."
+  // line (Codex round-6 high finding).
+  const TAIL_BUF_SIZE = 4 * 1024;
 
   const proc = spawn(CLI_BINARY, [
     "-p", prompt,
@@ -134,9 +140,11 @@ function main() {
   proc.stdin.end();
 
   proc.stdout.on("data", d => {
+    const ds = d.toString();
     if (outBuf.length < MAX_HOOK_BUF) {
-      outBuf += d.toString().slice(0, MAX_HOOK_BUF - outBuf.length);
+      outBuf += ds.slice(0, MAX_HOOK_BUF - outBuf.length);
     }
+    outTail = (outTail + ds).slice(-TAIL_BUF_SIZE);
   });
   proc.stderr.on("data", d => {
     if (errBuf.length < MAX_HOOK_BUF) {
@@ -165,8 +173,10 @@ function main() {
     // stdout, which would otherwise be parsed as a (missing) verdict and
     // fail-open. Route through the same emitInfraFailure path as the
     // Node-timer case so STRICT mode blocks consistently. Round-4
-    // Codex P2 finding.
-    if (!timedOut && code === 0 && detectAgyPrintTimeout(outBuf)) {
+    // Codex P2; round-7 checks the rolling tail so we still detect the
+    // sentinel when agy streamed >MAX_HOOK_BUF bytes before the
+    // trailing sentinel line.
+    if (!timedOut && code === 0 && detectAgyPrintTimeout(outTail)) {
       timedOut = true;
     }
     if (timedOut) {

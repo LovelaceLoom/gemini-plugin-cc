@@ -73,6 +73,53 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-7 hardening (same v0.6.0, sixth aggregate-review pass)
+
+Round-6 closed 4 prior findings but introduced 2 new criticals that
+2/3 reviewers (Gemini + Grok BLOCK) flagged. Round-7 closes both.
+
+- **Scanner skip-whole-block restored + recursive inner descent**
+  (all 3 reviewers, critical). Round-6's `pos = start + 1` on
+  JSON.parse failure dove correctly into nested JSON but broke the
+  `SCAN_MAX_ATTEMPTS = 256` budget: each iteration advanced 1 byte
+  instead of skipping past the whole block, so 256 attempts covered
+  at most 256 bytes. Any JSON further into the buffer was silently
+  dropped. Round-7 splits the concerns: outer loop restores
+  `pos = end + 1` after every iteration (one attempt per balanced
+  block, fast). On parse failure, recursively scan INSIDE the failed
+  block's interior to find nested JSON. Depth-limited to
+  `SCAN_MAX_DEPTH = 8` so adversarial nesting can't unbound work.
+  Two new regression tests: 300-byte preamble before verdict (the
+  exact scenario Grok flagged) + 1MB adversarial input completes
+  under 500ms.
+
+- **cmdSetup branches on the new probe.detail timeout case**
+  (Gemini A critical + Grok F1 critical). Round-6's authProbe
+  correctly detected agy's --print-timeout and returned
+  `detail: "agy print timeout fired during probe"`. But the only
+  consumer, cmdSetup, didn't branch on that detail and still emitted
+  the generic "Authenticate Antigravity. Run !agy" hint — exactly
+  the misleading UX the fix was supposed to eliminate. Round-7 adds
+  a branch with a distinct nextSteps message: "agy was reachable
+  but its first response exceeded the probe timeout — try again,
+  or run `agy -p \"test\"` directly". Also matches the legacy
+  "auth probe timed out" detail string from Node's ETIMEDOUT path.
+
+- **Tail-buffer for sentinel detection on streams >256KB** (Codex
+  round-6 high). cmdAsk, runJob, and the stop-review-gate hook all
+  detected the timeout sentinel against the 256KB prefix outBuf. If
+  agy streamed >256KB before its trailing sentinel line, outBuf was
+  full of preamble and the sentinel never appeared in it (only in
+  the on-disk log). Result: large timed-out runs got mis-classified
+  as "completed" on exit 0. Round-7 maintains a rolling
+  `outTail = (outTail + ds).slice(-TAIL_BUF_SIZE)` (4KB by default)
+  independently from outBuf and runs detectAgyPrintTimeout against
+  the tail. The sentinel anchored to end-of-string (round-6) always
+  appears in the tail when it's the last line of output.
+
+Test count: 135 (was 133). +2 net tests (300-byte preamble,
+1MB adversarial DoS bound).
+
 ### Round-6 hardening (same v0.6.0, fifth aggregate-review pass)
 
 Round-5 introduced 3 new findings, all flagged by all 3 reviewers in

@@ -162,6 +162,15 @@ function cmdSetup({ flags }) {
         result.nextSteps.push(
           `agy reports the bundled model is unavailable for this account. Run \`agy update\` or sign in to an account with access.`
         );
+      } else if (probe.detail === "agy print timeout fired during probe" || probe.detail === "auth probe timed out") {
+        // Round-7 fix: cmdSetup must consume the timeout detail distinctly,
+        // not fall through to the generic "re-authenticate" hint. Gemini +
+        // Grok round-6 critical finding — without this branch, a user
+        // whose agy is authenticated but slow to start sees "run !agy"
+        // when the real fix is "wait / try again / check upstream".
+        result.nextSteps.push(
+          "agy was reachable but its first response exceeded the probe timeout. The CLI is most likely fine — try again, or run `agy -p \"test\"` directly to confirm. If the upstream API is overloaded, the next /gemini:setup will recover."
+        );
       } else {
         result.nextSteps.push(
           "Authenticate Antigravity. Run `!agy` once and complete the Google sign-in flow; agy stores credentials in the system keyring. GEMINI_API_KEY (https://aistudio.google.com/app/apikey) is honored as a fallback for enterprise setups."
@@ -236,6 +245,7 @@ async function cmdAsk({ flags, positional }) {
     });
 
     let outBuf = "";
+    let outTail = "";   // see TAIL_BUF_SIZE — rolling tail for sentinel detection on streams >MAX_JOB_BUF
     let errBuf = "";
     let timedOut = false;
     let killPromise = null;
@@ -244,9 +254,11 @@ async function cmdAsk({ flags, positional }) {
     proc.stdout.on("data", d => {
       const safe = sanitizer.push(d);
       if (safe) process.stdout.write(safe);
+      const ds = d.toString();
       if (outBuf.length < MAX_JOB_BUF) {
-        outBuf += d.toString().slice(0, MAX_JOB_BUF - outBuf.length);
+        outBuf += ds.slice(0, MAX_JOB_BUF - outBuf.length);
       }
+      outTail = (outTail + ds).slice(-TAIL_BUF_SIZE);
     });
     proc.stderr.on("data", d => {
       if (errBuf.length < MAX_JOB_BUF) {
@@ -287,8 +299,11 @@ async function cmdAsk({ flags, positional }) {
       // 0 with "Error: timed out waiting for response" on stdout, so the
       // close handler would otherwise misclassify the run as "completed".
       // Detect the sentinel and convert to our timeout contract. Round-4
-      // Codex P2 finding.
-      if (!timedOut && code === 0 && detectAgyPrintTimeout(outBuf)) {
+      // Codex P2; round-6 anchored to end-of-string; round-7 checks the
+      // rolling tail buffer (not outBuf) so the sentinel is detected even
+      // when the run streamed >MAX_JOB_BUF bytes before the trailing
+      // sentinel line (Codex round-6 high finding).
+      if (!timedOut && code === 0 && detectAgyPrintTimeout(outTail)) {
         timedOut = true;
         process.stderr.write(`\n[gemini-plugin] ask timed out via agy --print-timeout (inner cap fired before companion timer). Re-run with --timeout 0 to disable.\n`);
       }
@@ -320,6 +335,15 @@ async function cmdAsk({ flags, positional }) {
 // ---------- shared job runner ----------
 
 const MAX_JOB_BUF = 256 * 1024;
+// Rolling tail buffer (last N bytes) for sentinel detection (e.g.
+// detectAgyPrintTimeout). Independent of MAX_JOB_BUF so when agy emits
+// >256 KB before the trailing "Error: timed out..." line, we still see
+// the sentinel — round-6 reviewer (Codex high) flagged that the prefix
+// buffer alone couldn't detect a timeout on large streamed outputs.
+// 4 KB is comfortably above the sentinel length (~50 bytes) plus any
+// preceding whitespace/markers, while being small enough that the
+// per-chunk slice is trivial.
+const TAIL_BUF_SIZE = 4 * 1024;
 
 // Spawn `gemini`, stream output to a job log on disk (and optionally to the
 // user's stdout, sanitized), and resolve when the process closes. Used by
@@ -356,7 +380,7 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
       proc.stdin.end();
     }
 
-    let outBuf = "", errBuf = "";
+    let outBuf = "", errBuf = "", outTail = "";   // outTail: see TAIL_BUF_SIZE
     const sanitizer = new TerminalSanitizer();
 
     let timedOut = false;
@@ -392,9 +416,11 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
         const safe = sanitizer.push(d);
         if (safe) process.stdout.write(safe);
       }
+      const ds = d.toString();
       if (outBuf.length < MAX_JOB_BUF) {
-        outBuf += d.toString().slice(0, MAX_JOB_BUF - outBuf.length);
+        outBuf += ds.slice(0, MAX_JOB_BUF - outBuf.length);
       }
+      outTail = (outTail + ds).slice(-TAIL_BUF_SIZE);
     });
     proc.stderr.on("data", d => {
       fs.writeSync(stderrFd, d);
@@ -424,8 +450,11 @@ function runJob({ args, meta, stdin = null, showStdout = true, timeoutMs = 0 }) 
       // happens to honor its inner cap faster than the OS schedules our
       // setTimeout). agy exits 0 with "Error: timed out waiting for
       // response" on stdout — without detection that gets classified as
-      // "completed" with success exit. Round-4 Codex P2.
-      if (!timedOut && code === 0 && detectAgyPrintTimeout(outBuf)) {
+      // "completed" with success exit. Round-4 Codex P2. Round-7 uses
+      // the rolling tail (not outBuf) so the sentinel is detected even
+      // when the run streamed >MAX_JOB_BUF bytes before the trailing
+      // sentinel line.
+      if (!timedOut && code === 0 && detectAgyPrintTimeout(outTail)) {
         timedOut = true;
         meta.status = "timed-out";
         meta.ended_at = new Date().toISOString();

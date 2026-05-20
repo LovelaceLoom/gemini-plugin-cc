@@ -170,6 +170,35 @@ test("extractJsonObject: stray unmatched { does not abort scan (round-4 regressi
   assert.deepEqual(r, { decision: "block", reason: "clean" });
 });
 
+test("extractJsonObject: 300-byte preamble before verdict JSON still finds it (round-7 Grok+Gemini)", () => {
+  // Round-6 broke this by making the parse-failure path advance by 1 byte
+  // — 256 outer attempts covered only the first 256 bytes of input.
+  // Anything past that was silently dropped. Round-7 restores the
+  // skip-whole-block outer loop + inner recursive scan for nested JSON.
+  const preamble = "lorem ipsum ".repeat(30);  // 360 bytes of plain prose, no `{`
+  const raw = preamble + '{"decision":"block","reason":"found despite preamble"}';
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { decision: "block", reason: "found despite preamble" });
+});
+
+test("extractJsonObject: 1MB adversarial input completes well under 500ms (round-7 DoS regression)", () => {
+  // Combination of round-5 SCAN_MAX_ATTEMPTS DoS cap + round-7's skip-
+  // whole-block restore. Constructs a 1MB input with mixed garbage,
+  // pathological non-JSON braces, and a real verdict at the end.
+  // The recursive depth limit (SCAN_MAX_DEPTH=8) and outer attempt
+  // cap together must keep this under sane CPU bounds.
+  const garbageBlock = "{ noisy: 'JS but not JSON, with strings { and braces }' }";
+  const padding = garbageBlock.repeat(20_000);  // ~1.1 MB of "looks like an object but isn't"
+  const raw = padding + '{"decision":"allow","reason":"final"}';
+  const start = Date.now();
+  const r = extractJsonObject(raw);
+  const elapsed = Date.now() - start;
+  // We may not actually find the trailing verdict (256 outer attempts
+  // run out partway through the padding) — that's the acceptable cost
+  // of bounded CPU. What matters: the function returns promptly.
+  assert.ok(elapsed < 500, `expected <500ms even adversarially, got ${elapsed}ms; result=${JSON.stringify(r)}`);
+});
+
 test("extractJsonObject: finds nested JSON inside a non-JSON outer braced block (round-6 Gemini)", () => {
   // Gemini round-5: if a model emits a JS-like outer block whose braces
   // aren't valid JSON but whose interior contains valid JSON, the
