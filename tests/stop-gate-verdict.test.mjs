@@ -159,6 +159,26 @@ test("extractJsonObject: extractFirstJsonObject alias still exported (back-compa
   assert.deepEqual(extractFirstJsonObject('{"alias":"works"}'), { alias: "works" });
 });
 
+test("extractJsonObject: stray unmatched { does not abort scan (round-4 regression)", () => {
+  // Round-3 reviewer (Codex P2) flagged that the strategy-2 scan used
+  // `if (end < 0) break` — a stray unmatched `{` from a truncated code
+  // snippet earlier in the stream would stop the entire scan, even when
+  // a valid JSON object appeared later. Fix: advance past the unmatched
+  // `{` and keep scanning. This test pins the contract.
+  const raw = "Earlier truncated snippet: { name: \"oops\", unclosed... and later a real verdict: {\"decision\":\"block\",\"reason\":\"clean\"}";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { decision: "block", reason: "clean" });
+});
+
+test("extractJsonObject: multiple consecutive stray { still finds JSON eventually", () => {
+  // Stronger version of the above: multiple unbalanced { in sequence
+  // (e.g., output from a tool that interleaves opens) must not halt
+  // the scan. The valid JSON at the end must still be returned.
+  const raw = "{ first stray\n{ second stray\n{\"good\":true}";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { good: true });
+});
+
 test("parseVerdict: legitimate block verdict containing the word 'permission' is honored, not misclassified as auth failure", () => {
   // Round-2 reviewer (Codex high-severity) found that classifyAuthBlob's
   // `permission` regex was matching the word inside a legitimate block

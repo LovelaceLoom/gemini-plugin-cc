@@ -20,7 +20,7 @@ import {
   which, geminiVersion, classifyAuthBlob,
   detectAuthSource, geminiBaseArgs, effectiveModel, DEFAULT_MODEL,
   cleanGeminiEnv, probeWithFallback, checkMinVersion, MIN_GEMINI_VERSION,
-  MODEL_FALLBACK_CHAIN, CLI_BINARY
+  MODEL_FALLBACK_CHAIN, CLI_BINARY, agyPrintTimeoutDuration
 } from "./lib/gemini.mjs";
 import { buildReviewPrompt } from "./lib/prompts.mjs";
 import { renderJobTable, renderJobDetails, fmtTime, TerminalSanitizer, sanitizeForTerminal } from "./lib/render.mjs";
@@ -215,13 +215,19 @@ async function cmdAsk({ flags, positional }) {
     console.error("Antigravity CLI (`agy`) not installed. Run `/gemini:setup`.");
     process.exit(127);
   }
-  const args = ["-p", prompt, ...geminiBaseArgs({ readOnly: true, model: flags.model })];
+  const args = [
+    "-p", prompt,
+    "--print-timeout", agyPrintTimeoutDuration(timeoutMs),
+    ...geminiBaseArgs({ readOnly: true, model: flags.model })
+  ];
 
   // Use async spawn + detached + terminateProcessTree so timeouts get the
   // same SIGTERM-group → SIGKILL-group escalation that review/task/stop-hook
   // use. The previous spawnSync({ timeout }) path could only SIGTERM the
   // direct child and never escalated to SIGKILL, leaving orphan descendants
-  // and a non-killable CLI surviving past the deadline.
+  // and a non-killable CLI surviving past the deadline. --print-timeout is
+  // the inner cap; agy fires slightly before Node's timer so it can self-
+  // terminate gracefully before SIGTERM escalation.
   return new Promise(resolve => {
     const proc = spawn(CLI_BINARY, args, {
       stdio: ["ignore", "pipe", "pipe"],
@@ -531,8 +537,12 @@ async function cmdReview({ flags, positional }, { adversarial }) {
 
   const target = diffResult.kind + (diffResult.base ? ` (base: ${diffResult.base})` : "");
   const prompt = buildReviewPrompt({ adversarial, focus, target, jsonOutput });
-  const args = ["-p", prompt, ...geminiBaseArgs({ readOnly: true, model: flags.model, jsonOutput })];
   const timeoutMs = resolveTimeoutMs(flags.timeout, DEFAULT_REVIEW_TIMEOUT_MS);
+  const args = [
+    "-p", prompt,
+    "--print-timeout", agyPrintTimeoutDuration(timeoutMs),
+    ...geminiBaseArgs({ readOnly: true, model: flags.model, jsonOutput })
+  ];
 
   const meta = buildJobMeta({
     kind: adversarial ? "adversarial-review" : "review",
@@ -661,7 +671,11 @@ async function cmdTask({ flags, positional }) {
   if (isWrite) {
     process.stderr.write("[gemini-plugin] WRITE MODE ACTIVE — agy may modify files in this workspace.\n");
   }
-  const args = ["-p", taskText, ...geminiBaseArgs({ readOnly: !isWrite, model: flags.model })];
+  const args = [
+    "-p", taskText,
+    "--print-timeout", agyPrintTimeoutDuration(timeoutMs),
+    ...geminiBaseArgs({ readOnly: !isWrite, model: flags.model })
+  ];
   const meta = buildJobMeta({
     kind: "task",
     args,

@@ -17,7 +17,7 @@
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { readConfig } from "./lib/state.mjs";
-import { which, classifyAuthBlob, geminiBaseArgs, cleanGeminiEnv, CLI_BINARY } from "./lib/gemini.mjs";
+import { which, classifyAuthBlob, geminiBaseArgs, cleanGeminiEnv, CLI_BINARY, agyPrintTimeoutDuration } from "./lib/gemini.mjs";
 import { captureDiff } from "./lib/git.mjs";
 import { buildStopGatePrompt } from "./lib/prompts.mjs";
 import { parseVerdict } from "./lib/verdict.mjs";
@@ -110,7 +110,11 @@ function main() {
   // otherwise OOM Node and kill the Stop hook entirely.
   const MAX_HOOK_BUF = 256 * 1024;
 
-  const proc = spawn(CLI_BINARY, ["-p", prompt, ...geminiBaseArgs({ readOnly: true })], {
+  const proc = spawn(CLI_BINARY, [
+    "-p", prompt,
+    "--print-timeout", agyPrintTimeoutDuration(HOOK_TIMEOUT_MS),
+    ...geminiBaseArgs({ readOnly: true })
+  ], {
     stdio: ["pipe", "pipe", "pipe"],
     // detached=true gives the child its own process group so we can SIGTERM
     // it (and any descendants agy spawned) via terminateProcessTree

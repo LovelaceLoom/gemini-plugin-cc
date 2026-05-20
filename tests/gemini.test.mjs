@@ -7,6 +7,7 @@ import {
   checkMinVersion,
   effectiveModel,
   geminiBaseArgs,
+  agyPrintTimeoutDuration,
   DEFAULT_MODEL,
   MIN_GEMINI_VERSION,
   CLI_BINARY
@@ -206,6 +207,38 @@ test("geminiBaseArgs: model/jsonOutput parameters are accepted but emit no flags
   // in buildReviewPrompt handles the jsonOutput case instead.
   const args = geminiBaseArgs({ readOnly: true, model: "gemini-3.1-pro-preview", jsonOutput: true });
   assert.deepEqual(args, []);
+});
+
+test("agyPrintTimeoutDuration: converts ms to Go duration with 5s stagger", () => {
+  // 20-minute companion timeout → 20*60-5 = 1195s for agy.
+  assert.equal(agyPrintTimeoutDuration(20 * 60 * 1000), "1195s");
+  // 5-minute companion timeout → 5*60-5 = 295s for agy.
+  assert.equal(agyPrintTimeoutDuration(5 * 60 * 1000), "295s");
+  // 12-minute hook timeout (used by stop-review-gate-hook) → 12*60-5 = 715s.
+  assert.equal(agyPrintTimeoutDuration(12 * 60 * 1000), "715s");
+});
+
+test("agyPrintTimeoutDuration: unbounded (0/negative/NaN) returns '24h'", () => {
+  // Round-3 reviewer (Codex P1) flagged that agy's default --print-timeout
+  // is 5m. For /gemini:task --timeout 0 (explicit unbounded) we want agy
+  // to also be unbounded; agy has no documented "no timeout" so 24h is
+  // the practical ceiling.
+  assert.equal(agyPrintTimeoutDuration(0), "24h");
+  assert.equal(agyPrintTimeoutDuration(-1), "24h");
+  assert.equal(agyPrintTimeoutDuration(NaN), "24h");
+  assert.equal(agyPrintTimeoutDuration(undefined), "24h");
+});
+
+test("agyPrintTimeoutDuration: clamps to 60s minimum (typo guard)", () => {
+  // Anything tighter than 60s is almost certainly a user typo
+  // (--timeout 5 instead of --timeout 5m); the companion already
+  // surfaces "ask timed out after Xms" / EXIT_TIMEOUT so we don't
+  // need agy to fire earlier than 60s on the inner cap.
+  assert.equal(agyPrintTimeoutDuration(1000), "60s");
+  assert.equal(agyPrintTimeoutDuration(30_000), "60s");
+  assert.equal(agyPrintTimeoutDuration(64_500), "60s");
+  // 65s actually clamps higher: 65 - 5 = 60 → "60s".
+  assert.equal(agyPrintTimeoutDuration(65_000), "60s");
 });
 
 test("geminiBaseArgs: emits a one-time stderr warning when --model is passed (v0.6.0)", async () => {

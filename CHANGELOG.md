@@ -73,6 +73,39 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-4 hardening (same v0.6.0, third aggregate-review pass)
+
+Round-3 left two findings still open from Codex. Gemini APPROVED in
+round-3; Grok crashed on a unicode boundary (infrastructure failure on
+Grok's side, not a verdict on this code). Round-4 closes the Codex
+findings.
+
+- **`--print-timeout` propagation (Codex P1).** Round-3's
+  `geminiBaseArgs` returned no `--print-timeout`, so non-setup
+  invocations of agy fell back to agy's documented 5-minute print-mode
+  default. That silently capped `/gemini:review --timeout 20m`,
+  `/gemini:rescue --timeout 15m`, the stop-review-gate (12m), and any
+  `/gemini:task --timeout 0` (explicitly unbounded). New helper
+  `agyPrintTimeoutDuration(timeoutMs)` in `lib/gemini.mjs` converts the
+  companion's timeout to a Go duration string with a 5s stagger (agy
+  fires slightly before Node's SIGTERM). Unbounded (`0`/NaN/negative)
+  maps to `24h` — agy has no documented "no timeout" mode and the
+  practical ceiling is the safest default. cmdAsk, cmdReview, cmdTask,
+  and the stop-gate hook now all pass `--print-timeout <duration>` so
+  the user's `--timeout` is honored end-to-end. 4 new unit tests.
+
+- **Scan past stray `{` (Codex P2).** Round-3's
+  `extractJsonObject` strategy-2 loop had `if (end < 0) break` — a
+  stray unmatched `{` (e.g., a truncated code snippet earlier in the
+  model's stream) used to halt the scan even when valid JSON appeared
+  later, causing `/gemini:review --json` to exit unparseable and the
+  stop-gate to fail-open/strict-block on usable verdicts. Fix: when
+  `findBalancedJsonEnd` returns -1, advance past the unmatched `{`
+  and continue scanning instead of returning early. 2 new unit tests
+  cover the single-stray and multi-stray scenarios.
+
+Test count: 125 (was 120). +5 tests.
+
 ### Round-3 hardening (same v0.6.0, second aggregate-review pass)
 
 Round-2 returned 3/3 NEEDS_ATTENTION/BLOCK again with two new substantive

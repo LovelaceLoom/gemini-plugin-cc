@@ -254,3 +254,29 @@ export function geminiBaseArgs({ readOnly = true, model, jsonOutput = false } = 
 // Test-only hook so unit tests can re-exercise the one-shot warning
 // without forking a child process. Resets the module-scoped flag.
 export function _resetModelWarningForTest() { _modelWarningEmitted = false; }
+
+// Stagger between the Node-side SIGTERM timer and agy's own
+// --print-timeout. agy fires slightly earlier so it can self-terminate
+// gracefully before Node SIGTERMs the child. The 5s buffer is shorter
+// than the auth probe's 10s because primary job paths already use
+// terminateProcessTree (SIGTERM → SIGKILL escalation) — the agy-side
+// timeout is the inner cap, the Node-side process-tree teardown is
+// the outer cap.
+const PRINT_TIMEOUT_STAGGER_SEC = 5;
+
+// agy 1.0's --print-timeout defaults to 5m. Any companion-timeout >5m
+// would silently get capped at 5m unless we forward --print-timeout
+// explicitly. Convert the companion's timeout (ms, 0 = unbounded) into
+// a Go duration string for agy. For unbounded jobs we pass "24h" — agy
+// has no documented "no timeout" mode, so this is the practical ceiling.
+// Round-3 reviewer (Codex P1) flagged the silent 5m cap.
+export function agyPrintTimeoutDuration(companionTimeoutMs) {
+  if (!Number.isFinite(companionTimeoutMs) || companionTimeoutMs <= 0) {
+    return "24h";
+  }
+  // Floor so agy fires before Node. Minimum 60s — anything tighter is
+  // an obvious typo on the user's side that the companion already
+  // surfaces via "ask timed out after Xms" / EXIT_TIMEOUT.
+  const secs = Math.max(60, Math.floor(companionTimeoutMs / 1000) - PRINT_TIMEOUT_STAGGER_SEC);
+  return `${secs}s`;
+}

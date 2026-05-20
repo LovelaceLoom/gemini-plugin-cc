@@ -80,13 +80,23 @@ export function extractJsonObject(raw) {
   // catches inline JSON without a fence, and naturally skips fenced
   // non-JSON content (a ```js snippet whose braces don't form valid JSON
   // returns null from JSON.parse and we move on).
+  //
+  // Round-3 reviewer (Codex P2) noted that a stray unmatched `{` (e.g.
+  // from a truncated code snippet earlier in the stream) used to break
+  // the scan early via `if (end < 0) break`, even when valid JSON
+  // appeared later. Fix: when findBalancedJsonEnd returns -1 from the
+  // current `{`, advance past it by one character and keep scanning
+  // instead of abandoning the rest of the stream.
   let result = null;
   let pos = 0;
   while (pos < trimmed.length) {
     const start = trimmed.indexOf("{", pos);
     if (start < 0) break;
     const end = findBalancedJsonEnd(trimmed, start);
-    if (end < 0) break;
+    if (end < 0) {
+      pos = start + 1;
+      continue;
+    }
     try {
       result = JSON.parse(trimmed.slice(start, end + 1));
     } catch {
