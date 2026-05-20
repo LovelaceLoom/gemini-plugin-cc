@@ -877,7 +877,16 @@ function cmdResult({ positional }) {
     }
   }
   console.log(`\n---\nFollow-up: /gemini:status ${meta.id}`);
-  process.exit(0);
+  // v0.6.1 round-4 (Codex high + Grok nit): cmdResult emits the FULL
+  // on-disk stdout/stderr of a previous job (uncapped — Grok NEW B
+  // deferred). For a multi-MB job log piped to `| less` or `> file`,
+  // a bare `process.exit(0)` after `process.stdout.write` truncates
+  // the output to ~64KB (Node's pipe buffer). Same drop-on-exit class
+  // as the round-3 cmdReview fix. Insert an empty write with a
+  // callback as a drain barrier — when it fires, every previous
+  // write (including the large sanitized stdout/stderr blobs above)
+  // has flushed through the pipe.
+  process.stdout.write("", () => process.exit(0));
 }
 
 // ---------- subcommand: cancel ----------
