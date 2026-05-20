@@ -24,7 +24,7 @@ import {
 } from "./lib/gemini.mjs";
 import { buildReviewPrompt } from "./lib/prompts.mjs";
 import { renderJobTable, renderJobDetails, fmtTime, TerminalSanitizer, sanitizeForTerminal } from "./lib/render.mjs";
-import { extractFirstJsonObject } from "./lib/verdict.mjs";
+import { extractJsonObject } from "./lib/verdict.mjs";
 
 // Conservative timeouts that protect against indefinite hangs without breaking
 // realistic large-diff reviews. Override with `--timeout <duration>`, or pass
@@ -577,12 +577,14 @@ async function cmdReview({ flags, positional }, { adversarial }) {
     try { fullOut = fs.readFileSync(meta.stdout_path, "utf8"); } catch { fullOut = result.outBuf; }
     // Robust extraction. agy emits raw stdout (no JSON wrapper). Models
     // commonly add leading prose ("Sure! Here's the JSON:"), wrap in
-    // ```json fences, and trail with commentary. extractFirstJsonObject
-    // tolerates all three by finding the first balanced { ... } inside
-    // the stream (optionally inside a non-anchored fence). On parse
-    // failure we fall back to emitting raw stdout so the caller can
-    // inspect what came back.
-    const parsed = extractFirstJsonObject(fullOut);
+    // ```json fences, interleave non-JSON code fences (```diff/```js
+    // with braces in their content), and trail with commentary.
+    // extractJsonObject tolerates all of those: it prefers the LAST
+    // ```json fence (final answer wins over intermediate thinking
+    // snippets), falls back to scanning the whole stream for the last
+    // balanced { ... } object. On no-parse we emit a structured warning
+    // + raw stdout + exit 1.
+    const parsed = extractJsonObject(fullOut);
     if (parsed !== null) {
       const why = validateReviewSchemaShallow(parsed);
       if (why) {

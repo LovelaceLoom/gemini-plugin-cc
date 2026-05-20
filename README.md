@@ -28,7 +28,7 @@ curl -fsSL https://antigravity.google/cli/install.sh | bash
 irm https://antigravity.google/cli/install.ps1 | iex
 ```
 
-Then run `agy install` once and sign in via your browser (agy stores credentials in the OS keyring).
+Then run `agy install` once to configure your shell PATH, and run `agy` (with no arguments) to trigger the browser sign-in. agy stores credentials in the OS keyring; nothing on disk that the plugin can read. To verify, `agy --version` should print `1.0.0` (or later).
 
 **Step 2 — install the plugin in Claude Code:**
 

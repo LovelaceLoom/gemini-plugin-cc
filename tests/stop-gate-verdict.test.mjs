@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseVerdict, extractFirstJsonObject } from "../plugins/gemini/scripts/lib/verdict.mjs";
+import { parseVerdict, extractJsonObject, extractFirstJsonObject } from "../plugins/gemini/scripts/lib/verdict.mjs";
 
 test("parseVerdict: clean allow", () => {
   const r = parseVerdict('{"decision":"allow","reason":"all green"}');
@@ -63,56 +63,113 @@ test("parseVerdict: extracts first JSON object from leading prose", () => {
   assert.equal(r.decision, "allow");
 });
 
-// extractFirstJsonObject is the schema-agnostic core that parseVerdict
+// extractJsonObject is the schema-agnostic core that parseVerdict
 // (stop-gate) and companion.mjs (/gemini:review --json) both share since
 // v0.6.0. The tests below pin its tolerance contract against the failure
-// modes agy's free-form stdout exposes.
+// modes agy's free-form stdout exposes. extractFirstJsonObject is kept
+// as a back-compat alias (renamed in round-3 because the old name lied
+// after the "last wins" semantics fix).
 
-test("extractFirstJsonObject: bare object", () => {
-  const r = extractFirstJsonObject('{"a":1,"b":2}');
+test("extractJsonObject: bare object", () => {
+  const r = extractJsonObject('{"a":1,"b":2}');
   assert.deepEqual(r, { a: 1, b: 2 });
 });
 
-test("extractFirstJsonObject: fenced object with leading prose AND trailing commentary", () => {
+test("extractJsonObject: fenced object with leading prose AND trailing commentary", () => {
   // The realistic agy --json failure case the aggregate-review flagged:
   // model emits 'Sure! Here\'s the JSON:\n```json\n{...}\n```\nLet me know if you need more.'
   // Pre-fix code anchored the fence regex to ^...$ and rejected this.
   const raw = "Sure! Here is the JSON:\n```json\n{\"verdict\":\"approve\",\"summary\":\"clean\"}\n```\nLet me know if you need anything else.";
-  const r = extractFirstJsonObject(raw);
+  const r = extractJsonObject(raw);
   assert.deepEqual(r, { verdict: "approve", summary: "clean" });
 });
 
-test("extractFirstJsonObject: object with leading prose and no fence", () => {
-  const r = extractFirstJsonObject('Here you go: {"x":42} — hope that helps!');
+test("extractJsonObject: object with leading prose and no fence", () => {
+  const r = extractJsonObject('Here you go: {"x":42} — hope that helps!');
   assert.deepEqual(r, { x: 42 });
 });
 
-test("extractFirstJsonObject: nested object with braces inside string values", () => {
+test("extractJsonObject: nested object with braces inside string values", () => {
   // findBalancedJsonEnd must be string-aware so a `}` inside "...}" doesn't
   // close the outer object prematurely.
-  const r = extractFirstJsonObject('{"reason":"hit a } unexpected","ok":true}');
+  const r = extractJsonObject('{"reason":"hit a } unexpected","ok":true}');
   assert.deepEqual(r, { reason: "hit a } unexpected", ok: true });
 });
 
-test("extractFirstJsonObject: returns null when no JSON object present", () => {
-  assert.equal(extractFirstJsonObject("just words, no braces here"), null);
-  assert.equal(extractFirstJsonObject(""), null);
-  assert.equal(extractFirstJsonObject(null), null);
-  assert.equal(extractFirstJsonObject(undefined), null);
+test("extractJsonObject: returns null when no JSON object present", () => {
+  assert.equal(extractJsonObject("just words, no braces here"), null);
+  assert.equal(extractJsonObject(""), null);
+  assert.equal(extractJsonObject(null), null);
+  assert.equal(extractJsonObject(undefined), null);
 });
 
-test("extractFirstJsonObject: returns null when braces are unbalanced", () => {
-  assert.equal(extractFirstJsonObject("{not really json"), null);
-  assert.equal(extractFirstJsonObject("{\"a\":1,"), null);
+test("extractJsonObject: returns null when braces are unbalanced", () => {
+  assert.equal(extractJsonObject("{not really json"), null);
+  assert.equal(extractJsonObject("{\"a\":1,"), null);
 });
 
-test("extractFirstJsonObject: takes the first object, ignoring subsequent ones", () => {
-  // Documenting the current behavior. If the model emits multiple JSON
-  // blocks, we deliberately pick the first — the review prompt explicitly
-  // asks for a single object, so multiple objects almost always means
-  // the model emitted an intermediate "thinking" snippet before the final
-  // answer. Picking the first is wrong only if the model emits prose
-  // first then JSON; that's why we strip the fence non-anchored above.
-  const r = extractFirstJsonObject('{"first":1} and later {"second":2}');
-  assert.deepEqual(r, { first: 1 });
+test("extractJsonObject: takes the LAST balanced object (final answer wins over thinking snippet)", () => {
+  // Round-3 semantics flip (was: first wins). Models commonly emit an
+  // intermediate "thinking" JSON snippet before their final answer; the
+  // last balanced object is far more likely to be the answer. Reviewers
+  // (Grok round-2) called out the first-wins behavior as a real bug.
+  const r = extractJsonObject('{"first":1} and later {"second":2}');
+  assert.deepEqual(r, { second: 2 });
+});
+
+test("extractJsonObject: ```json fence wins over earlier non-JSON fence with braces inside", () => {
+  // Round-2 reviewer scenario: model emits a ```diff or ```js fence
+  // first (whose content contains braces but isn't JSON), then a
+  // ```json fence with the real verdict. Pre-round-3 extractor grabbed
+  // the first fence content and either parsed garbage or returned null.
+  // New strategy: ```json fences always win, even if they appear later.
+  const raw = "Here is what changed:\n```diff\n- const x = { a: 1 };\n+ const x = { a: 2 };\n```\nVerdict:\n```json\n{\"verdict\":\"approve\",\"summary\":\"trivial change\"}\n```";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { verdict: "approve", summary: "trivial change" });
+});
+
+test("extractJsonObject: ```json fence wins over earlier inline non-JSON object literal", () => {
+  // Even when a JS-style object literal appears before the json fence,
+  // the strategy-1 path picks up the explicit json fence first.
+  const raw = "Example: { a: 1 } (this is JS, not JSON).\n```json\n{\"decision\":\"block\",\"reason\":\"missing tests\"}\n```";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { decision: "block", reason: "missing tests" });
+});
+
+test("extractJsonObject: last ```json fence wins when multiple json fences present", () => {
+  // Models sometimes emit a draft JSON first ("here's my initial take")
+  // then a revised one. The LAST one is the final answer.
+  const raw = "Initial thoughts:\n```json\n{\"draft\":true,\"decision\":\"allow\"}\n```\nOn reflection:\n```json\n{\"draft\":false,\"decision\":\"block\",\"reason\":\"missed a case\"}\n```";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { draft: false, decision: "block", reason: "missed a case" });
+});
+
+test("extractJsonObject: malformed ```json fence falls back to scan-all (still finds inline object)", () => {
+  // If the explicit ```json fence contains invalid JSON, the extractor
+  // should still try the scan-all strategy and find a valid inline object.
+  const raw = "Bad fence:\n```json\nnot valid json at all\n```\nbut also: {\"good\":true}";
+  const r = extractJsonObject(raw);
+  assert.deepEqual(r, { good: true });
+});
+
+test("extractJsonObject: extractFirstJsonObject alias still exported (back-compat)", () => {
+  // Renamed in round-3 because the old "first" wording lied after the
+  // semantics flipped to "last wins". Old import sites should not break.
+  assert.equal(typeof extractFirstJsonObject, "function");
+  assert.deepEqual(extractFirstJsonObject('{"alias":"works"}'), { alias: "works" });
+});
+
+test("parseVerdict: legitimate block verdict containing the word 'permission' is honored, not misclassified as auth failure", () => {
+  // Round-2 reviewer (Codex high-severity) found that classifyAuthBlob's
+  // `permission` regex was matching the word inside a legitimate block
+  // verdict reason ("missing permission checks before write mode"),
+  // causing the stop-gate to fail-open (treat the verdict as auth
+  // failure and emitInfraFailure → allow). The stop-gate hook was
+  // reordered in round-3 to parse the verdict FIRST so legitimate
+  // verdicts always override the auth-blob heuristic. This unit test
+  // pins the parser side of that: a "permission"-containing reason
+  // parses successfully and remains a block verdict.
+  const raw = '{"decision":"block","reason":"missing permission checks before write mode"}';
+  const r = parseVerdict(raw);
+  assert.deepEqual(r, { decision: "block", reason: "missing permission checks before write mode" });
 });

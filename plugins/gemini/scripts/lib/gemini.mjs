@@ -53,6 +53,13 @@ const ALLOWED_ENV_KEYS = new Set([
   "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_GCA",
   "GOOGLE_APPLICATION_CREDENTIALS",
   "GOOGLE_CLOUD_PROJECT", "VERTEXAI_PROJECT", "VERTEXAI_LOCATION",
+  // agy-specific. AGY_CLI_DISABLE_AUTO_UPDATE lets users on locked-down
+  // workstations (managed Macs, air-gapped CI, corporate DLP) skip agy's
+  // background update check; without it the CLI tries to phone home on
+  // every spawn and can either hang or surface a warning that pollutes
+  // stdout. Identified by Codex round-2 aggregate-review as a concrete
+  // var worth preserving.
+  "AGY_CLI_DISABLE_AUTO_UPDATE",
   // Proxy (corporate networks)
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
   "http_proxy", "https_proxy", "no_proxy", "all_proxy",

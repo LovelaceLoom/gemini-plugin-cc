@@ -73,6 +73,56 @@ rely on them.
   renamed from `gemini` to `agy`. All other state tests carry over
   unchanged.
 
+### Round-3 hardening (same v0.6.0, second aggregate-review pass)
+
+Round-2 returned 3/3 NEEDS_ATTENTION/BLOCK again with two new substantive
+findings that the round-1 hardening missed. Round-3 closes them.
+
+- **Stop-gate ordering bug (Codex, high severity).** The new round-1
+  `classifyAuthBlob` regex matched the bare word `permission`. In
+  `stop-review-gate-hook.mjs` the close handler called `classifyAuthBlob`
+  BEFORE `parseVerdict`. So a legitimate model verdict like
+  `{"decision":"block","reason":"missing permission checks before write
+  mode"}` was misclassified as auth failure, routed to
+  `emitInfraFailure`, and fail-opened (in non-strict mode) — exactly
+  the kind of permission/trust-boundary finding the gate is supposed
+  to block. Fix: reorder the close handler so `parseVerdict` runs
+  first; a successful parse is unambiguous model intent and overrides
+  any string-match heuristic. Only fall back to error classification
+  when no parseable verdict exists. New regression test in
+  `tests/stop-gate-verdict.test.mjs`.
+
+- **Multi-fence JSON extractor (Grok, critical).** The round-1
+  `extractFirstJsonObject` non-anchored fence regex grabbed the FIRST
+  ``` fence's content. If the model emitted `prose + ```diff {...} ``` +
+  ```json {real verdict} ```` (a realistic shape for code-review
+  prompts), the extractor parsed garbage from the diff fence and the
+  real verdict was lost. Two-stage strategy now: (1) collect all
+  ```json fences, return the LAST one's parsed object (final answer
+  wins over intermediate "thinking" drafts); (2) if no ```json fence
+  or it fails to parse, scan the entire trimmed text for every
+  balanced `{...}` and return the LAST one that JSON-parses (skips
+  fenced non-JSON content whose braces don't form valid JSON). The
+  function was renamed `extractJsonObject` (the old `First` name now
+  lied); `extractFirstJsonObject` remains exported as a back-compat
+  alias. 5 new tests cover the failure modes: json-fence-wins-over-
+  diff-fence, last-json-fence-wins-over-earlier-draft, last-balanced-
+  object-wins-over-thinking-snippet, malformed-fence-falls-back-to-
+  scan, alias-still-works.
+
+- **`AGY_CLI_DISABLE_AUTO_UPDATE` added to env allowlist (Codex nit).**
+  Locked-down workstations (managed Macs, air-gapped CI, corporate
+  DLP) need this to skip agy's background update check. Without it
+  the CLI may hang or surface a warning that pollutes stdout. No
+  AGY_* / ANTIGRAVITY_* auth vars were identified for the allowlist
+  beyond this one.
+
+- **README sign-in step clarified.** Round-2 phrasing
+  ("run `agy install` once and sign in") conflated two unrelated
+  steps. `agy install` configures PATH/shell aliases; the sign-in is
+  triggered by the first run of `agy` itself. Updated to a clear
+  two-step recipe with `agy --version` as the verification check.
+
 ### Round-2 hardening (same v0.6.0, addressing aggregate-review findings)
 
 A fresh `/grok:aggregate-review` against the initial v0.6.0 commit

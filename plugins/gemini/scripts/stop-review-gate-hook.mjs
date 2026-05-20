@@ -159,25 +159,36 @@ function main() {
     if (timedOut) {
       emitInfraFailure("review gate timed out");
     }
+    // Verdict-first ordering. parseVerdict is strict (closed JSON shape +
+    // decision in {"allow","block"}), so a successful parse is unambiguous
+    // model intent and must override the error classifiers below. The
+    // previous ordering (classifyAuthBlob → exit-code → parseVerdict) had
+    // a fail-open bug: a legitimate `{"decision":"block","reason":"missing
+    // permission checks before write mode"}` would be matched by
+    // classifyAuthBlob's `permission` regex as "auth rejected (403)" and
+    // routed to emitInfraFailure → fail-open (in non-strict mode), which
+    // is exactly the kind of finding the gate is supposed to block.
+    // Flagged by Codex round-2 aggregate-review.
+    const verdict = parseVerdict(outBuf);
+    if (verdict) {
+      if (verdict.decision === "block") {
+        emitBlock(`agy review gate blocked stop: ${verdict.reason || "(no reason supplied)"}`);
+      }
+      emitAllow(verdict.reason || "review gate allowed");
+    }
+    // No parseable verdict — fall back to error classification. Order
+    // matters here too: exit-code is the most specific signal, then
+    // auth-blob (covers OAuth/quota/permission strings that the CLI
+    // emitted before any verdict JSON could appear), then the
+    // catch-all "unparseable" with a stdout preview.
+    if (code !== 0) {
+      emitInfraFailure(`review gate skipped (agy exit ${code})`);
+    }
     const why = classifyAuthBlob(outBuf + "\n" + errBuf);
     if (why) {
       emitInfraFailure(`review gate skipped (${why})`);
     }
-    if (code !== 0) {
-      emitInfraFailure(`review gate skipped (agy exit ${code})`);
-    }
-    // Parse the verdict as strict JSON, not as a free-form first line. This
-    // closes a prompt-injection bypass where a malicious diff could ask
-    // agy to emit `ALLOW` / `BLOCK` directly. The model is now required
-    // to produce a structured verdict JSON; anything else is "unparseable".
-    const verdict = parseVerdict(outBuf);
-    if (!verdict) {
-      emitInfraFailure(`review gate verdict unparseable (raw: ${(outBuf || "").trim().slice(0, 80)})`);
-    }
-    if (verdict.decision === "block") {
-      emitBlock(`agy review gate blocked stop: ${verdict.reason || "(no reason supplied)"}`);
-    }
-    emitAllow(verdict.reason || "review gate allowed");
+    emitInfraFailure(`review gate verdict unparseable (raw: ${(outBuf || "").trim().slice(0, 80)})`);
   });
 
   proc.on("error", err => {
