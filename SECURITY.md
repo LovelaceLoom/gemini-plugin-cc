@@ -3,19 +3,18 @@
 ## Reporting a vulnerability
 
 If you believe you've found a security issue in `gemini-plugin-cc`, please
-**do not open a public issue**. Use GitHub's
-[private vulnerability reporting](https://github.com/taibaran/gemini-plugin-cc/security/advisories/new)
-instead. That keeps the report private until a fix is ready.
+email **baran.tai@icloud.com** and **do not open a public issue**. That keeps
+the report private until a fix is ready.
 
 You should expect an initial response within **7 days**. If you don't hear
-back, ping again in the same private advisory thread.
+back, reply to the same email thread.
 
 ## In scope
 
-This plugin runs Gemini against your local working tree. The threat surfaces
+This plugin runs Google's Antigravity CLI (`agy`) against your local working tree. The threat surfaces
 that have explicit hardening (and where reports are most welcome) include:
 
-- **Env-var leak** to the spawned `gemini` process. Allowlist lives in
+- **Env-var leak** to the spawned `agy` process. Allowlist lives in
   `lib/gemini.mjs:cleanGeminiEnv()`. New entries that should be added
   (e.g., for corporate-proxy support) are normal feature requests; entries
   that should *not* have been added are security issues.
@@ -32,21 +31,21 @@ that have explicit hardening (and where reports are most welcome) include:
 - **Process-tree termination & PID safety.** `lib/process.mjs:isValidPid`
   rejects PID 0/1 (broadcast/init); `terminateProcessTree` always
   signals a process group, never a bare PID.
-- **Write-mode gate.** `--write` puts Gemini in `--approval-mode yolo`
+- **Write-mode gate.** `--write` runs agy with `--dangerously-skip-permissions`
   (it can edit files unattended). Refused unless
   `GEMINI_PLUGIN_ALLOW_WRITE=1` is set in the env. Bypassing this gate
   is a security issue.
 - **Atomic state writes.** `lib/state.mjs:atomicWrite` uses
   `crypto.randomBytes(12)` + `O_EXCL` to defeat predictable-tmpname
   symlink attacks in shared `/tmp`.
-- **Terminal-output sanitization.** ANSI/OSC sequences in Gemini output
+- **Terminal-output sanitization.** ANSI/OSC sequences in agy output
   (clipboard hijack, title-bar spoofing, cursor-control attacks) are
   stripped by `lib/render.mjs:TerminalSanitizer` before reaching the
   user's terminal.
 
 ## Out of scope
 
-- Issues in the upstream `@google/gemini-cli` or in Google's Gemini API.
+- Issues in the upstream Google Antigravity CLI (`agy`) or its backing services.
   Report those to Google directly.
 - Issues in Claude Code itself. Report those to Anthropic.
 - Generic CVEs in transitive dev tooling (`node:test`, npm) when no

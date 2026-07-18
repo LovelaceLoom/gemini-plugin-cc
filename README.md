@@ -1,6 +1,6 @@
 # gemini-plugin-cc
 
-[![CI](https://github.com/taibaran/gemini-plugin-cc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/taibaran/gemini-plugin-cc/actions/workflows/ci.yml)
+[![CI](https://github.com/LovelaceLoom/gemini-plugin-cc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LovelaceLoom/gemini-plugin-cc/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
 
@@ -33,7 +33,7 @@ Then run `agy install` once to configure your shell PATH, and run `agy` (with no
 **Step 2 — install the plugin in Claude Code:**
 
 ```
-/plugin marketplace add https://github.com/taibaran/gemini-plugin-cc
+/plugin marketplace add https://github.com/LovelaceLoom/gemini-plugin-cc
 /plugin install gemini@gemini-plugin-cc
 /gemini:setup
 ```
@@ -75,7 +75,7 @@ The bug above was real. v0.5.5 closes it.
 ## Try it locally before installing
 
 ```
-git clone https://github.com/taibaran/gemini-plugin-cc.git
+git clone https://github.com/LovelaceLoom/gemini-plugin-cc.git
 claude --plugin-dir ./gemini-plugin-cc/plugins/gemini
 ```
 
@@ -252,6 +252,11 @@ local-dev and installed setups. The companion handles:
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run tests locally and the
 quick rules for adding a slash command, and [SECURITY.md](SECURITY.md) for
 the threat surfaces that have explicit hardening and how to report issues.
+
+## Maintainer
+
+Maintained by [@taibaran](https://github.com/taibaran) in the
+[LovelaceLoom](https://github.com/LovelaceLoom) organization.
 
 ## License
 

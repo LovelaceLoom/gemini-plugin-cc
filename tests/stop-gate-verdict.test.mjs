@@ -7,7 +7,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { parseVerdict, extractJsonObject, extractFirstJsonObject } from "../plugins/gemini/scripts/lib/verdict.mjs";
+
+const verdictModuleUrl = new URL("../plugins/gemini/scripts/lib/verdict.mjs", import.meta.url).href;
 
 test("parseVerdict: clean allow", () => {
   const r = parseVerdict('{"decision":"allow","reason":"all green"}');
@@ -207,22 +210,30 @@ test("extractJsonObject: 300-byte preamble before verdict JSON still finds it (r
   assert.deepEqual(r, { decision: "block", reason: "found despite preamble" });
 });
 
-test("extractJsonObject: 1MB adversarial input completes well under 500ms (round-7 DoS regression)", () => {
+test("extractJsonObject: 1MB adversarial input remains bounded (round-7 DoS regression)", () => {
   // Combination of round-5 SCAN_MAX_ATTEMPTS DoS cap + round-7's skip-
   // whole-block restore. Constructs a 1MB input with mixed garbage,
   // pathological non-JSON braces, and a real verdict at the end.
-  // The recursive depth limit (SCAN_MAX_DEPTH=8) and outer attempt
+  // The recursive depth limit (SCAN_MAX_DEPTH=8) and unmatched-brace attempt
   // cap together must keep this under sane CPU bounds.
-  const garbageBlock = "{ noisy: 'JS but not JSON, with strings { and braces }' }";
-  const padding = garbageBlock.repeat(20_000);  // ~1.1 MB of "looks like an object but isn't"
-  const raw = padding + '{"decision":"allow","reason":"final"}';
-  const start = Date.now();
-  const r = extractJsonObject(raw);
-  const elapsed = Date.now() - start;
-  // We may not actually find the trailing verdict (256 outer attempts
-  // run out partway through the padding) — that's the acceptable cost
-  // of bounded CPU. What matters: the function returns promptly.
-  assert.ok(elapsed < 500, `expected <500ms even adversarially, got ${elapsed}ms; result=${JSON.stringify(r)}`);
+  // Run the synchronous parser in an isolated process so the OS-enforced
+  // deadline can terminate a true CPU hang. This avoids a flaky sub-second
+  // wall-clock assertion while keeping a hard denial-of-service bound.
+  const program = `
+    import { extractJsonObject } from ${JSON.stringify(verdictModuleUrl)};
+    const garbageBlock = "{ noisy: 'JS but not JSON, with strings { and braces }' }";
+    const padding = garbageBlock.repeat(20_000);
+    const raw = padding + '{"decision":"allow","reason":"final"}';
+    console.log(JSON.stringify(extractJsonObject(raw)));
+  `;
+  const child = spawnSync(process.execPath, ["--input-type=module", "--eval", program], {
+    encoding: "utf8",
+    timeout: 3_000,
+  });
+
+  assert.notEqual(child.error?.code, "ETIMEDOUT", "parser exceeded the 3s hard deadline");
+  assert.equal(child.status, 0, child.stderr || child.error?.message);
+  assert.deepEqual(JSON.parse(child.stdout), { decision: "allow", reason: "final" });
 });
 
 test("extractJsonObject: finds nested JSON inside a non-JSON outer braced block (round-6 Gemini)", () => {

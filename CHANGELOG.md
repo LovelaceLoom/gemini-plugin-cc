@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2 — Repository and CI hardening (2026-07-18)
+
+### Maintenance
+
+- Replaced the abbreviated license notice with the canonical Apache-2.0
+  license, added maintainer attribution, and synchronized package version,
+  repository URLs, contributor/security guidance, and marketplace metadata.
+- Replaced a hardware-sensitive 500ms parser microbenchmark with a subprocess
+  test that enforces a hard three-second denial-of-service bound and verifies
+  the exact verdict. Updated GitHub Actions to the current Node 24-based
+  action majors.
+
 ## 0.6.1 — Post-ship audit findings from Gemini (and cross-checked by Codex + Grok)
 
 After v0.6.0 shipped, the agy binary itself was asked to audit its own
@@ -587,7 +599,7 @@ to `truncateDiff`, never to Node's silent default.
 
 ### Notes for downstream wrappers
 
-Same code shape exists in `taibaran/grok-plugin-cc` and likely
+Same code shape exists in `LovelaceLoom/grok-plugin-cc` and likely
 `openai/codex-plugin-cc`. Both findings should apply there too.
 
 ## 0.5.13 — Fix issue #4: `--scope branch` silently returned empty diff
@@ -628,7 +640,7 @@ the old code.
 
 ### Downstream
 
-The same code pattern was copied into `taibaran/grok-plugin-cc` (and
+The same code pattern was copied into `LovelaceLoom/grok-plugin-cc` (and
 likely `openai/codex-plugin-cc` since both share the gemini-plugin-cc
 heritage). The reporter explicitly cross-referenced this; the
 companion repos need the same one-line fix.
@@ -1234,7 +1246,7 @@ Only the on-disk layout moved.
 
 ### What this fixes
 
-- `/plugin marketplace add https://github.com/taibaran/gemini-plugin-cc`
+- `/plugin marketplace add https://github.com/LovelaceLoom/gemini-plugin-cc`
   now passes schema validation. Followed by `/plugin install
   gemini@gemini-plugin-cc`, the plugin actually installs into
   `~/.claude/plugins/`.

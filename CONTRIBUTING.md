@@ -7,9 +7,9 @@ will get attention.
 ## Quick start
 
 ```bash
-git clone https://github.com/taibaran/gemini-plugin-cc.git
+git clone https://github.com/LovelaceLoom/gemini-plugin-cc.git
 cd gemini-plugin-cc
-npm test       # 95 tests, ~0.3s, no devDeps required
+npm test       # node:test suite; no external devDeps required
 ```
 
 To try the plugin locally without installing into Claude Code's marketplace:
@@ -68,7 +68,7 @@ All three must pass.
 If your patch touches any of:
 - `lib/gemini.mjs` env scrub
 - Any path that reads/writes outside `${CLAUDE_PLUGIN_DATA}`
-- Any `spawn` call (especially `--approval-mode yolo`)
+- Any `spawn` call (especially `--dangerously-skip-permissions`)
 - Prompt-template substitution (`lib/prompts.mjs`)
 - Stop-gate verdict parsing (`lib/verdict.mjs`)
 

@@ -23,5 +23,5 @@ discussion is welcome in the comments.
 ## Scope check
 
 Is this in scope for `gemini-plugin-cc` (a Claude Code plugin that wraps
-`@google/gemini-cli`), or does it belong upstream in either project?
+Google's Antigravity CLI, `agy`), or does it belong upstream in either project?
 A quick sentence explaining where the fix should live helps reviewers.
