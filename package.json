@@ -1,6 +1,6 @@
 {
   "name": "gemini-plugin-cc",
-  "version": "0.5.14",
+  "version": "0.6.2",
   "description": "Claude Code plugin to call Google Gemini for ask, review, and long-form research. Tests use Node's built-in test runner — no external dev dependencies.",
   "private": true,
   "type": "module",
@@ -12,9 +12,9 @@
     "node": ">=20"
   },
   "license": "Apache-2.0",
-  "homepage": "https://github.com/taibaran/gemini-plugin-cc",
+  "homepage": "https://github.com/LovelaceLoom/gemini-plugin-cc",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/taibaran/gemini-plugin-cc.git"
+    "url": "git+https://github.com/LovelaceLoom/gemini-plugin-cc.git"
   }
 }

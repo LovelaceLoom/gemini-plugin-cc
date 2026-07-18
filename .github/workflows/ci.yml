@@ -15,9 +15,9 @@ jobs:
       matrix:
         node: [20, 22]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
 
@@ -33,9 +33,9 @@ jobs:
     name: Smoke test (companion dispatcher)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -71,10 +71,10 @@ jobs:
             exit 1
           fi
           # Sanity check: make sure the refusal happens BEFORE the
-          # gemini-installed check (otherwise the runner without gemini
+          # agy-installed check (otherwise the runner without agy
           # would surface "not installed" instead of the policy reason).
           if grep -q 'not installed' out.txt; then
-            echo "Refusal happened after the gemini-installed check"
+            echo "Refusal happened after the agy-installed check"
             cat out.txt
             exit 1
           fi
