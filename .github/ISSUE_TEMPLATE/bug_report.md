@@ -8,7 +8,7 @@ labels: bug
 ## Versions
 
 - Claude Code: <!-- run `claude --version` or check the IDE plugin -->
-- Plugin (`/gemini:setup` reports it): <!-- e.g. 0.6.1 -->
+- Plugin (`/gemini:setup` reports it): <!-- e.g. 0.6.2 -->
 - `agy --version`:
 - Node: <!-- `node --version` — should be ≥ 20 -->
 - OS: <!-- macOS 14, Ubuntu 22.04, etc. -->
